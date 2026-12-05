@@ -29,6 +29,12 @@ public static class DelayTestHelper
 
     private static int _activeMode = -1;
 
+    private static long _lastBulkCompletedTicks;
+
+    private static int _lastBulkCompletedMode = -1;
+
+    public static TimeSpan BulkCooldown { get; set; } = TimeSpan.FromSeconds(60);
+
     static DelayTestHelper()
     {
         Timer = new Timer
@@ -70,6 +76,15 @@ public static class DelayTestHelper
     public static bool LastRunCancelled { get; private set; }
 
     public static void Cancel() => CancelInternal();
+
+    internal static void ResetCooldown()
+    {
+        lock (StateLock)
+        {
+            _lastBulkCompletedTicks = 0;
+            _lastBulkCompletedMode = -1;
+        }
+    }
 
     private static long CancelInternal()
     {
@@ -155,6 +170,18 @@ public static class DelayTestHelper
             var servers = (explicitTargets ?? Global.Settings.Server.ToArray()).Distinct().ToArray();
             if (servers.Length == 0)
                 return;
+
+            var effectiveMode = modeOverride ?? Global.Settings.DelayTestMode;
+            if (!waitFinish && (explicitTargets == null || servers.Length > 1) && BulkCooldown > TimeSpan.Zero)
+            {
+                lock (StateLock)
+                {
+                    if (_lastBulkCompletedTicks > 0 &&
+                        _lastBulkCompletedMode == (int)effectiveMode &&
+                        Environment.TickCount64 - _lastBulkCompletedTicks < (long)BulkCooldown.TotalMilliseconds)
+                        return;
+                }
+            }
 
             await RunTestsAsync(servers, fromTimer, myGen, expectedCancelGen, modeOverride, ct);
         }
@@ -322,7 +349,7 @@ public static class DelayTestHelper
                 {
                     using var sem = new SemaphoreSlim(16);
                     var targets = resolved.Select(x => (x.Server, x.Ips[0])).ToList();
-                    await CoreDelayTester.TestBatchAsync(targets, testUri, timeoutMs, steadySecond, sem, ReportResult, token);
+                    await TestBatchWithTimeoutRetryAsync(targets, testUri, timeoutMs, steadySecond, sem, ReportResult, token);
                     break;
                 }
                 default: // DelayTestMode.Hybrid
@@ -397,7 +424,7 @@ public static class DelayTestHelper
                     if (coreTargets.Count > 0)
                     {
                         using var coreSem = new SemaphoreSlim(16);
-                        await CoreDelayTester.TestBatchAsync(
+                        await TestBatchWithTimeoutRetryAsync(
                             coreTargets,
                             testUri,
                             timeoutMs,
@@ -437,11 +464,62 @@ public static class DelayTestHelper
                     _activeCts = null;
                 Volatile.Write(ref _activeMode, -1);
                 _isTesting = false;
+                if (!LastRunCancelled && servers.Length > 1)
+                {
+                    _lastBulkCompletedTicks = Environment.TickCount64;
+                    _lastBulkCompletedMode = (int)mode;
+                }
             }
 
             AppEvents.RaiseNodeDelaysChanged();
             AppEvents.RaiseDelayTestProgress(false, Volatile.Read(ref completed), total);
         }
+    }
+
+    private static async Task TestBatchWithTimeoutRetryAsync(
+        IReadOnlyList<(Server Server, IPAddress PrimaryIp)> targets,
+        Uri testUri,
+        int timeoutMs,
+        bool steadySecondRequest,
+        SemaphoreSlim sem,
+        Action<Server, int> reportResult,
+        CancellationToken ct,
+        Func<Server, int?>? missingCoreFallback = null)
+    {
+        var retryCandidates = new ConcurrentBag<(Server Server, IPAddress PrimaryIp)>();
+        var ipByServer = new Dictionary<Server, IPAddress>(targets.Count);
+        foreach (var item in targets)
+            ipByServer[item.Server] = item.PrimaryIp;
+
+        await CoreDelayTester.TestBatchAsync(
+            targets,
+            testUri,
+            timeoutMs,
+            steadySecondRequest,
+            sem,
+            (server, delay) =>
+            {
+                if (delay == DelayStatus.Timeout && ipByServer.TryGetValue(server, out var ip))
+                    retryCandidates.Add((server, ip));
+                else
+                    reportResult(server, delay);
+            },
+            ct,
+            missingCoreFallback);
+
+        if (retryCandidates.IsEmpty)
+            return;
+
+        await Task.Delay(250, ct);
+        await CoreDelayTester.TestBatchAsync(
+            retryCandidates.ToArray(),
+            testUri,
+            timeoutMs,
+            steadySecondRequest,
+            sem,
+            reportResult,
+            ct,
+            missingCoreFallback);
     }
 
     internal static async Task<int> ProbeRawEndpointAsync(

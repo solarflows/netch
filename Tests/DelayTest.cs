@@ -35,12 +35,16 @@ public class DelayTest
     {
         _savedSettings = Netch.Global.Settings;
         Netch.Global.Settings = new Setting();
+        DelayTestHelper.BulkCooldown = TimeSpan.FromSeconds(60);
+        DelayTestHelper.ResetCooldown();
     }
 
     [TestCleanup]
     public void RestoreSettings()
     {
         DelayTestHelper.Cancel();
+        DelayTestHelper.BulkCooldown = TimeSpan.FromSeconds(60);
+        DelayTestHelper.ResetCooldown();
         Netch.Global.Settings = _savedSettings;
     }
 
@@ -751,6 +755,50 @@ public class DelayTest
         var method = type.GetMethod(methodName, BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public, null, parameterTypes, null)
             ?? throw new InvalidOperationException($"Method {typeName}.{methodName} not found");
         return method.Invoke(null, args) ?? throw new InvalidOperationException($"{typeName}.{methodName} returned null");
+    }
+
+    [TestMethod]
+    public async Task PerformTestAsyncEnforcesBulkCooldownAndAllowsModeSwitchSingleNodeAndReset()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var openPort = (ushort)((IPEndPoint)listener.LocalEndpoint).Port;
+
+        Netch.Global.Settings.DelayTestMode = DelayTestMode.TCPing;
+        Netch.Global.Settings.DelayTestTimeout = 3500;
+        DelayTestHelper.BulkCooldown = TimeSpan.FromSeconds(60);
+        DelayTestHelper.ResetCooldown();
+
+        var s1 = new SocksServer("127.0.0.1", openPort) { Remarks = "C1" };
+        var s2 = new SocksServer("127.0.0.1", openPort) { Remarks = "C2" };
+        var sSingle = new SocksServer("127.0.0.1", openPort) { Remarks = "Single" };
+
+        await DelayTestHelper.PerformTestAsync([s1, s2], waitFinish: false);
+        Assert.IsTrue(DelayStatus.IsValid(s1.Delay));
+        Assert.IsTrue(DelayStatus.IsValid(s2.Delay));
+
+        // Duplicate non-forced bulk run in the same mode within cooldown should be skipped.
+        s1.SetDelay(DelayStatus.Untested);
+        s2.SetDelay(DelayStatus.Untested);
+        await DelayTestHelper.PerformTestAsync([s1, s2], waitFinish: false);
+        Assert.AreEqual(DelayStatus.Untested, s1.Delay);
+        Assert.AreEqual(DelayStatus.Untested, s2.Delay);
+
+        // Single-node run bypasses bulk cooldown.
+        await DelayTestHelper.PerformTestAsync([sSingle], waitFinish: false);
+        Assert.IsTrue(DelayStatus.IsValid(sSingle.Delay));
+
+        // Switching mode bypasses the previous mode's cooldown.
+        await DelayTestHelper.PerformTestAsync([s1, s2], waitFinish: false, modeOverride: DelayTestMode.ICMPing);
+        Assert.AreNotEqual(DelayStatus.Untested, s1.Delay);
+
+        // ResetCooldown allows running the original mode again immediately.
+        s1.SetDelay(DelayStatus.Untested);
+        s2.SetDelay(DelayStatus.Untested);
+        DelayTestHelper.ResetCooldown();
+        await DelayTestHelper.PerformTestAsync([s1, s2], waitFinish: false, modeOverride: DelayTestMode.TCPing);
+        Assert.IsTrue(DelayStatus.IsValid(s1.Delay));
+        Assert.IsTrue(DelayStatus.IsValid(s2.Delay));
     }
 
     private static void RunSchemaCheck(string executable, string arguments, string label)
