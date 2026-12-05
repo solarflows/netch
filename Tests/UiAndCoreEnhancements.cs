@@ -201,6 +201,7 @@ public class UiAndCoreEnhancements
                 PublicKey = "pub"
             };
             var naive = new NaiveServer { Address = "1.1.1.1", Port = 443, Password = "pw" };
+            var socksPlain = new SocksServer("1.1.1.1", 1080);
             var socksUot = new SocksServer("1.1.1.1", 1080) { ProtoExtra = { Uot = true } };
             var cli = new ExternalCliServer { Address = "127.0.0.1", Port = 1080 };
 
@@ -208,7 +209,10 @@ public class UiAndCoreEnhancements
             Assert.AreEqual("mihomo", CoreSelector.GetCoreDisplayName(xhttpMihomo));
             Assert.AreEqual("Xray", CoreSelector.GetCoreDisplayName(xhttpXray));
             Assert.AreEqual("sing-box", CoreSelector.GetCoreDisplayName(naive));
+            Assert.AreEqual(i18N.Translate("Direct"), CoreSelector.GetCoreDisplayName(socksPlain));
+            Assert.IsTrue(CoreSelector.IsDirectSocks5(socksPlain));
             Assert.AreEqual("sing-box", CoreSelector.GetCoreDisplayName(socksUot));
+            Assert.IsFalse(CoreSelector.IsDirectSocks5(socksUot));
             Assert.AreEqual(ServerHelper.GetDisplayName(EConfigType.ExternalCli), CoreSelector.GetCoreDisplayName(cli));
 
             var defaultCore = new CustomCore
@@ -270,6 +274,20 @@ public class UiAndCoreEnhancements
             Assert.AreEqual("SS-Sub", CoreSelector.GetCoreDisplayName(ssSub));
             Assert.AreEqual("SS-Node", CoreSelector.GetCoreDisplayName(ssNode));
             Assert.AreEqual("mihomo", CoreSelector.GetCoreDisplayName(ssBuiltIn));
+
+            var socksCustomCore = new CustomCore
+            {
+                Id = "socks-custom",
+                Name = "Socks-Custom",
+                Protocol = EConfigType.SOCKS,
+                ExecutablePath = "socks.exe",
+                Mode = CustomCoreMode.CliArguments,
+                ArgumentsTemplate = "-p {port}"
+            };
+            Netch.Global.Settings.CustomCores.Add(socksCustomCore);
+            var socksCustom = new SocksServer("1.1.1.1", 1080) { ProtoExtra = { CustomCoreId = socksCustomCore.Id } };
+            Assert.AreEqual("Socks-Custom", CoreSelector.GetCoreDisplayName(socksCustom));
+            Assert.IsFalse(CoreSelector.IsDirectSocks5(socksCustom));
         }
         finally
         {
@@ -292,7 +310,7 @@ public class UiAndCoreEnhancements
             Netch.Global.Settings.Subscription.Clear();
 
             var nMihomoB = new VLESSServer { Remarks = "Beta", Address = "2.2.2.2", Port = 443 };
-            var nMihomoA = new SocksServer("1.1.1.1", 1080) { Remarks = "" }; // display name falls back to 1.1.1.1:1080
+            var nMihomoA = new ShadowsocksServer { Remarks = "", Address = "1.1.1.1", Port = 1080 }; // display name falls back to 1.1.1.1:1080
             var nSingbox = new NaiveServer { Remarks = "Alpha", Address = "3.3.3.3", Port = 443 };
             var nXray = new VLESSServer
             {
@@ -333,7 +351,7 @@ public class UiAndCoreEnhancements
                 new Server[] { nXray, nMihomoB, nSingbox, nMihomoA },
                 NodeSortHelper.Sort(input, NodeSortField.Name, descending: true, StringComparer.OrdinalIgnoreCase).ToArray());
 
-            // Core ascending: mihomo (SOCKS5 before VLESS by protocol display name) -> sing-box -> Xray
+            // Core ascending: mihomo (Shadowsocks before VLESS by protocol display name) -> sing-box -> Xray
             CollectionAssert.AreEqual(
                 new Server[] { nMihomoA, nMihomoB, nSingbox, nXray },
                 NodeSortHelper.Sort(input, NodeSortField.Core, descending: false, StringComparer.OrdinalIgnoreCase).ToArray());

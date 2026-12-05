@@ -20,6 +20,12 @@ public static class CoreSelector
         return ResolveProbeCore(server).Kind;
     }
 
+    public static bool IsDirectSocks5(Server server)
+    {
+        ArgumentNullException.ThrowIfNull(server);
+        return server is SocksServer && server.ProtoExtra.Uot != true && CustomCoreHelper.ResolveForServer(server) == null;
+    }
+
     public static string GetCoreDisplayName(Server server)
     {
         ArgumentNullException.ThrowIfNull(server);
@@ -28,6 +34,9 @@ public static class CoreSelector
 
         if (CustomCoreHelper.ResolveForServer(server) is { } customCore)
             return customCore.Name;
+
+        if (server is SocksServer && server.ProtoExtra.Uot != true)
+            return i18N.Translate("Direct");
 
         return SelectBuiltInCore(server) switch
         {
