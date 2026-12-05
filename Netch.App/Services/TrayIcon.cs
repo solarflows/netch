@@ -24,7 +24,7 @@ internal sealed unsafe class TrayIcon : IDisposable
     private const uint TpmReturnCmd = 0x0100;
     private const nuint SingleClickTimerId = 1;
     private const uint MinSingleClickDelayMs = 120;
-    private const uint MaxSingleClickDelayMs = 250;
+    private const uint MaxSingleClickDelayMs = 350;
 
     // The window procedure must outlive every message, so it is rooted here.
     private static readonly WNDPROC WndProcDelegate = WndProc;
@@ -37,6 +37,7 @@ internal sealed unsafe class TrayIcon : IDisposable
     private TrayMenuPresentation? _menuPresentation;
     private bool _singleClickPending;
     private Point _pendingAnchor;
+    private long _suppressSelectUntilTicks;
 
     public TrayIcon(string iconPath, string tooltip)
     {
@@ -222,6 +223,11 @@ internal sealed unsafe class TrayIcon : IDisposable
                     switch ((uint)(lParam.Value & 0xFFFF))
                     {
                         case NinSelect:
+                            if (Environment.TickCount64 <= self._suppressSelectUntilTicks)
+                            {
+                                self._suppressSelectUntilTicks = 0;
+                                break;
+                            }
                             self.ScheduleSingleClick(anchor);
                             break;
                         case NinKeySelect:
@@ -230,6 +236,7 @@ internal sealed unsafe class TrayIcon : IDisposable
                             break;
                         case PInvoke.WM_LBUTTONDBLCLK:
                             self.CancelPendingSingleClick();
+                            self._suppressSelectUntilTicks = Environment.TickCount64 + Math.Max(PInvoke.GetDoubleClickTime(), 500u);
                             self.DoubleClicked?.Invoke();
                             break;
                         case PInvoke.WM_CONTEXTMENU:
