@@ -22,6 +22,9 @@ internal sealed unsafe class TrayIcon : IDisposable
     private const uint TpmRightButton = 0x0002;
     private const uint TpmBottomAlign = 0x0020;
     private const uint TpmReturnCmd = 0x0100;
+    private const nuint SingleClickTimerId = 1;
+    private const uint MinSingleClickDelayMs = 120;
+    private const uint MaxSingleClickDelayMs = 250;
 
     // The window procedure must outlive every message, so it is rooted here.
     private static readonly WNDPROC WndProcDelegate = WndProc;
@@ -32,6 +35,8 @@ internal sealed unsafe class TrayIcon : IDisposable
     private readonly HICON _icon;
     private string _tooltip;
     private TrayMenuPresentation? _menuPresentation;
+    private bool _singleClickPending;
+    private Point _pendingAnchor;
 
     public TrayIcon(string iconPath, string tooltip)
     {
@@ -73,6 +78,9 @@ internal sealed unsafe class TrayIcon : IDisposable
 
     /// <summary>Left click or Enter on the icon; the argument is the icon position in screen pixels.</summary>
     public event Action<Point>? Selected;
+
+    /// <summary>Left double-click on the icon.</summary>
+    public event Action? DoubleClicked;
 
     /// <summary>Right click or the menu key on the icon.</summary>
     public event Action<Point>? ContextMenuRequested;
@@ -151,10 +159,28 @@ internal sealed unsafe class TrayIcon : IDisposable
 
     public void Dispose()
     {
+        CancelPendingSingleClick();
         PInvoke.Shell_NotifyIcon(NOTIFY_ICON_MESSAGE.NIM_DELETE, NewData(0));
         PInvoke.DestroyIcon(_icon);
         PInvoke.DestroyWindow(_hwnd);
         _instance = null;
+    }
+
+    private void ScheduleSingleClick(Point anchor)
+    {
+        _pendingAnchor = anchor;
+        _singleClickPending = true;
+        var delay = Math.Clamp(PInvoke.GetDoubleClickTime(), MinSingleClickDelayMs, MaxSingleClickDelayMs);
+        PInvoke.SetTimer(_hwnd, SingleClickTimerId, delay, null);
+    }
+
+    private void CancelPendingSingleClick()
+    {
+        if (!_singleClickPending)
+            return;
+
+        _singleClickPending = false;
+        PInvoke.KillTimer(_hwnd, SingleClickTimerId);
     }
 
     private void AddIcon()
@@ -196,12 +222,32 @@ internal sealed unsafe class TrayIcon : IDisposable
                     switch ((uint)(lParam.Value & 0xFFFF))
                     {
                         case NinSelect:
+                            self.ScheduleSingleClick(anchor);
+                            break;
                         case NinKeySelect:
+                            self.CancelPendingSingleClick();
                             self.Selected?.Invoke(anchor);
                             break;
+                        case PInvoke.WM_LBUTTONDBLCLK:
+                            self.CancelPendingSingleClick();
+                            self.DoubleClicked?.Invoke();
+                            break;
                         case PInvoke.WM_CONTEXTMENU:
+                            self.CancelPendingSingleClick();
                             self.ContextMenuRequested?.Invoke(anchor);
                             break;
+                    }
+
+                    return default;
+                }
+
+                if (message == PInvoke.WM_TIMER && wParam.Value == SingleClickTimerId)
+                {
+                    PInvoke.KillTimer(hwnd, SingleClickTimerId);
+                    if (self._singleClickPending)
+                    {
+                        self._singleClickPending = false;
+                        self.Selected?.Invoke(self._pendingAnchor);
                     }
 
                     return default;

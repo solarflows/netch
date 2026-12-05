@@ -8,10 +8,12 @@ DestroyIcon
 DestroyMenu
 DestroyWindow
 GetCursorPos
+GetDoubleClickTime
 GetDpiForWindow
 GetSystemMetricsForDpi
-LoadImage
 InsertMenuItem
+KillTimer
+LoadImage
 MessageBox
 MonitorFromPoint
 PostMessage
@@ -19,12 +21,15 @@ RegisterClassEx
 RegisterHotKey
 RegisterWindowMessage
 SetForegroundWindow
+SetTimer
 TrackPopupMenuEx
 UnregisterHotKey
 WM_APP
 WM_CONTEXTMENU
 WM_HOTKEY
+WM_LBUTTONDBLCLK
 WM_NULL
+WM_TIMER
 WM_USER
 
 // Shcore.dll

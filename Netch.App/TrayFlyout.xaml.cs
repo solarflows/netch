@@ -89,6 +89,15 @@ public sealed partial class TrayFlyout : Window, INotifyPropertyChanged
 
     public void ApplyTheme(ElementTheme theme) => Root.RequestedTheme = theme;
 
+    public void Hide()
+    {
+        if (!AppWindow.IsVisible)
+            return;
+
+        AppWindow.Hide();
+        _hiddenAt = Environment.TickCount64;
+    }
+
     /// <summary>Shows the flyout next to the tray icon at <paramref name="anchor" />, or hides it.</summary>
     public void Toggle(Point anchor)
     {

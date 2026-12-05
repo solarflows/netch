@@ -38,6 +38,11 @@ public sealed partial class Tray : ObservableObject
     {
         _icon = new TrayIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Netch.ico"), "Netch");
         _icon.Selected += anchor => (_flyout ??= CreateFlyout()).Toggle(anchor);
+        _icon.DoubleClicked += () =>
+        {
+            _flyout?.Hide();
+            App.ShowMainWindow();
+        };
         _icon.ContextMenuRequested += ShowMenu;
         _icon.HotkeyPressed += OnHotkeyPressed;
 
