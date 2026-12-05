@@ -273,7 +273,7 @@ public static class DelayTestHelper
             var testableServers = new List<Server>(servers.Length);
             foreach (var s in servers)
             {
-                if (s.ConfigType == EConfigType.ExternalCli)
+                if (s.ConfigType is EConfigType.ExternalCli or EConfigType.UrlTest)
                     ReportResult(s, DelayStatus.Untested);
                 else
                     testableServers.Add(s);

@@ -1104,5 +1104,11 @@
   "click to sort ascending": "انقر للفرز التصاعدي",
   "click to sort descending": "انقر للفرز التنازلي",
   "click to reset": "انقر لإعادة الضبط",
-  "{0}: {1} ({2})": "{0}: {1} ({2})"
+  "{0}: {1} ({2})": "{0}: {1} ({2})",
+  "URLTest has no eligible candidate nodes selected.": "لم يتم تحديد عقد مرشحة مؤهلة لاختبار URLTest.",
+  "Select at least one candidate node.": "حدد عقدة مرشحة واحدة على الأقل.",
+  "Test interval must be at least 10 seconds.": "يجب أن يكون الفاصل الزمني للاختبار 10 ثوانٍ على الأقل.",
+  "Tolerance cannot be negative.": "لا يمكن أن تكون قيمة التسامح سالبة.",
+  "URLTest nodes cannot be shared as links.": "لا يمكن مشاركة عقد URLTest كروابط.",
+  "URLTest nodes cannot be imported from share links.": "لا يمكن استيراد عقد URLTest من روابط المشاركة."
 }

@@ -21,6 +21,37 @@ internal static class MihomoConfig
         };
     }
 
+    internal static Dictionary<string, object?> BuildUrlTest(
+        UrlTestServer urlTest,
+        IReadOnlyList<(string Tag, Server Server, string Upstream)> candidates,
+        string listen,
+        ushort port)
+    {
+        var testUrl = string.IsNullOrWhiteSpace(urlTest.Url) ? Constants.DefaultDelayTestUrl : urlTest.Url.Trim();
+        return new()
+        {
+            ["log-level"] = "info",
+            ["mode"] = "rule",
+            ["ipv6"] = true,
+            ["listeners"] = new[] { new { name = "netch", type = "mixed", listen, port = port.ToString(), udp = true } },
+            ["proxies"] = candidates.Select(c => BuildProxy(c.Server, c.Upstream, c.Tag)).ToArray(),
+            ["proxy-groups"] = new[]
+            {
+                new Dictionary<string, object?>
+                {
+                    ["name"] = "upstream",
+                    ["type"] = "url-test",
+                    ["proxies"] = candidates.Select(c => c.Tag).ToArray(),
+                    ["url"] = testUrl,
+                    ["interval"] = Math.Max(10, urlTest.IntervalSeconds),
+                    ["tolerance"] = Math.Max(0, urlTest.Tolerance),
+                    ["lazy"] = urlTest.Lazy
+                }
+            },
+            ["rules"] = new[] { "MATCH,upstream", "MATCH,REJECT" }
+        };
+    }
+
     internal static Dictionary<string, object?> BuildBatchProbeConfig(
         IReadOnlyList<(string Tag, Server Server, string Upstream)> entries,
         ushort listenPort,

@@ -859,5 +859,11 @@
     "Npcap no compat": "Npcap 互換無効",
     "No Npcap": "Npcap 未導入",
     "No VC++ x64": "VC++ x64 不足",
-    "All checks passed": "すべて正常"
+    "All checks passed": "すべて正常",
+    "URLTest has no eligible candidate nodes selected.": "URLTest に有効な候補ノードが選択されていません。",
+    "Select at least one candidate node.": "候補ノードを少なくとも 1 つ選択してください。",
+    "Test interval must be at least 10 seconds.": "テスト間隔は 10 秒以上にしてください。",
+    "Tolerance cannot be negative.": "許容差は負の値にできません。",
+    "URLTest nodes cannot be shared as links.": "URLTest ノードは共有リンクとしてエクスポートできません。",
+    "URLTest nodes cannot be imported from share links.": "URLTest ノードは共有リンクからインポートできません。"
 }

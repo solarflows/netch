@@ -30,7 +30,7 @@ public static class CustomCoreHelper
 
     public static bool SupportsMode(EConfigType protocol, CustomCoreMode mode)
     {
-        if (protocol == EConfigType.ExternalCli || !Enum.IsDefined(protocol))
+        if (protocol is EConfigType.ExternalCli or EConfigType.UrlTest || !Enum.IsDefined(protocol))
             return false;
 
         return mode switch
@@ -115,7 +115,7 @@ public static class CustomCoreHelper
 
     public static IReadOnlyList<CustomCore> GetForProtocol(EConfigType protocol)
     {
-        if (protocol == EConfigType.ExternalCli)
+        if (protocol is EConfigType.ExternalCli or EConfigType.UrlTest)
             return [];
 
         return GetAll()
@@ -135,7 +135,7 @@ public static class CustomCoreHelper
     public static CustomCore? ResolveForServer(Server server)
     {
         ArgumentNullException.ThrowIfNull(server);
-        if (server.ConfigType == EConfigType.ExternalCli)
+        if (server.ConfigType is EConfigType.ExternalCli or EConfigType.UrlTest)
             return null;
 
         var nodeCoreId = server.ProtoExtra.CustomCoreId?.Trim();
@@ -173,7 +173,7 @@ public static class CustomCoreHelper
         ArgumentNullException.ThrowIfNull(core);
         if (string.IsNullOrWhiteSpace(core.Name))
             return "Enter a custom core name.";
-        if (core.Protocol == EConfigType.ExternalCli || !Enum.IsDefined(core.Protocol))
+        if (core.Protocol is EConfigType.ExternalCli or EConfigType.UrlTest || !Enum.IsDefined(core.Protocol))
             return "Choose a protocol for the custom core.";
         if (string.IsNullOrWhiteSpace(NormalizeExecutableInput(core.ExecutablePath)))
             return "Enter the CLI executable path.";
@@ -798,7 +798,7 @@ public static class CustomCoreHelper
         ArgumentNullException.ThrowIfNull(importedServers);
         var matches = new List<(EConfigType Protocol, IReadOnlyList<Server> Servers, IReadOnlyList<CustomCore> Cores)>();
         foreach (var group in importedServers
-            .Where(s => s != null && s.ConfigType != EConfigType.ExternalCli)
+            .Where(s => s != null && s.ConfigType is not (EConfigType.ExternalCli or EConfigType.UrlTest))
             .GroupBy(s => s.ConfigType)
             .OrderByDescending(g => g.Count())
             .ThenBy(g => g.Key))
@@ -820,7 +820,7 @@ public static class CustomCoreHelper
         var assigned = 0;
         foreach (var server in servers)
         {
-            if (server == null || server.ConfigType == EConfigType.ExternalCli)
+            if (server == null || server.ConfigType is EConfigType.ExternalCli or EConfigType.UrlTest)
                 continue;
             if (!selections.TryGetValue(server.ConfigType, out var selectedId))
                 continue;
@@ -907,7 +907,7 @@ public static class CustomCoreHelper
     public static void NormalizeAll(Setting settings)
     {
         settings.CustomCores ??= [];
-        settings.CustomCores.RemoveAll(c => c == null || c.Protocol == EConfigType.ExternalCli || !Enum.IsDefined(c.Protocol));
+        settings.CustomCores.RemoveAll(c => c == null || c.Protocol is EConfigType.ExternalCli or EConfigType.UrlTest || !Enum.IsDefined(c.Protocol));
 
         var defaultProtocols = new HashSet<EConfigType>();
         var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

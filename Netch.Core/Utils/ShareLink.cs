@@ -13,6 +13,8 @@ public static class ShareLink
     {
         if (server.ConfigType == EConfigType.ExternalCli)
             throw new NotSupportedException(i18N.Translate("External CLI nodes cannot be shared as links."));
+        if (server.ConfigType == EConfigType.UrlTest)
+            throw new NotSupportedException(i18N.Translate("URLTest nodes cannot be shared as links."));
 
         var link = ServerHelper.GetUtilByTypeName(server.ConfigType.ToString()).GetShareLink(server);
         return string.IsNullOrWhiteSpace(link) ? GetNetchLink(server) : link;
@@ -139,6 +141,8 @@ public static class ShareLink
             });
         if (server is ExternalCliServer)
             throw new FormatException(i18N.Translate("External CLI nodes cannot be imported from share links."));
+        if (server is UrlTestServer)
+            throw new FormatException(i18N.Translate("URLTest nodes cannot be imported from share links."));
         if (server == null || server.Address.IsNullOrWhiteSpace() || server.Port is < 1 or > ushort.MaxValue)
             throw new FormatException("The Netch link must contain an address and a valid port.");
         server.ProtoExtra.CustomCoreId = null;
@@ -149,6 +153,8 @@ public static class ShareLink
     {
         if (s.ConfigType == EConfigType.ExternalCli)
             throw new NotSupportedException(i18N.Translate("External CLI nodes cannot be shared as links."));
+        if (s.ConfigType == EConfigType.UrlTest)
+            throw new NotSupportedException(i18N.Translate("URLTest nodes cannot be shared as links."));
 
         var clone = (Server)s.Clone();
         clone.ProtoExtra = clone.ProtoExtra with { CustomCoreId = null };

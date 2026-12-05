@@ -297,6 +297,22 @@ public static class ServerValidator
             !IsValidSinglePortRange(server.ProtoExtra.MieruPortRange, out _, out _))
             return "Mieru port range must be a single start-end range.";
 
+        if (server.ConfigType == EConfigType.UrlTest)
+        {
+            if (server is not UrlTestServer urlTest)
+                return "Check the required protocol fields.";
+            if (urlTest.Outbounds.Count == 0)
+                return "Select at least one candidate node.";
+            if (!Uri.TryCreate(urlTest.Url?.Trim(), UriKind.Absolute, out var parsedUrl) ||
+                (parsedUrl.Scheme != Uri.UriSchemeHttp && parsedUrl.Scheme != Uri.UriSchemeHttps))
+                return "Enter a valid HTTP or HTTPS test URL.";
+            if (urlTest.IntervalSeconds < 10)
+                return "Test interval must be at least 10 seconds.";
+            if (urlTest.Tolerance < 0)
+                return "Tolerance cannot be negative.";
+            return null;
+        }
+
         if (string.IsNullOrWhiteSpace(server.Address) || !IsValidPort(server.Port))
             return "Enter an address and a valid port.";
 
@@ -532,7 +548,7 @@ public static class ServerValidator
                 break;
         }
 
-        if (server.ConfigType is not (EConfigType.WireGuard or EConfigType.AmneziaWG or EConfigType.ShadowsocksR or EConfigType.SOCKS or EConfigType.SSH or EConfigType.Mieru or EConfigType.ShadowQUIC or EConfigType.ExternalCli))
+        if (server.ConfigType is not (EConfigType.WireGuard or EConfigType.AmneziaWG or EConfigType.ShadowsocksR or EConfigType.SOCKS or EConfigType.SSH or EConfigType.Mieru or EConfigType.ShadowQUIC or EConfigType.ExternalCli or EConfigType.UrlTest))
         {
             if (!IsValidPemChain(server.Cert))
                 return "Invalid PEM certificate.";

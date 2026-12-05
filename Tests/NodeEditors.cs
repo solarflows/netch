@@ -44,7 +44,7 @@ public class NodeEditors
         {
             "HTTP", "SOCKS", "Shadowsocks", "ShadowsocksR", "VLESS", "Hysteria2",
             "Trojan", "VMess", "WireGuard", "TUIC", "AnyTLS", "Naive", "MASQUE", "ShadowTLS", "SSH",
-            "TrustTunnel", "Mieru", "ShadowQUIC", "AmneziaWG", "ExternalCli"
+            "TrustTunnel", "Mieru", "ShadowQUIC", "AmneziaWG", "ExternalCli", "UrlTest"
         }, protocols.Select(util => util.TypeName).ToArray());
 
         foreach (var util in protocols)
@@ -101,6 +101,11 @@ public class NodeEditors
         var externalCli = ServerEditorHelper.CreateDefault(ServerHelper.GetUtilByTypeName(nameof(EConfigType.ExternalCli)));
         Assert.AreEqual("127.0.0.1", externalCli.Address);
         Assert.AreEqual(1080, externalCli.Port);
+
+        var urlTest = ServerEditorHelper.CreateDefault(ServerHelper.GetUtilByTypeName(nameof(EConfigType.UrlTest)));
+        Assert.AreEqual("127.0.0.1", urlTest.Address);
+        Assert.AreEqual(1, urlTest.Port);
+        Assert.IsFalse(urlTest.IsSub);
 
         try
         {

@@ -2,6 +2,7 @@ using System.Globalization;
 using Netch.Enums;
 using Netch.Interfaces;
 using Netch.Models;
+using Netch.Servers;
 
 namespace Netch.Utils;
 
@@ -101,6 +102,11 @@ public static class ServerEditorHelper
             case EConfigType.ExternalCli:
                 server.Address = "127.0.0.1";
                 server.Port = 1080;
+                break;
+            case EConfigType.UrlTest:
+                server.Address = "127.0.0.1";
+                server.Port = 1;
+                server.IsSub = false;
                 break;
         }
 
@@ -277,13 +283,31 @@ public static class ServerEditorHelper
                 extra.CliArguments = CustomCoreHelper.NormalizeArgumentsInput(extra.CliArguments);
                 extra.CustomCoreId = null;
                 break;
+
+            case EConfigType.UrlTest:
+                ClearTlsFields(server);
+                server.Address = "127.0.0.1";
+                server.Port = 1;
+                extra.CustomCoreId = null;
+                if (server is UrlTestServer urlTest)
+                {
+                    urlTest.Url = string.IsNullOrWhiteSpace(urlTest.Url)
+                        ? Constants.DefaultDelayTestUrl
+                        : urlTest.Url.Trim();
+                    urlTest.Outbounds = urlTest.Outbounds
+                        .Where(id => !string.IsNullOrWhiteSpace(id))
+                        .Select(id => id.Trim())
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                }
+                break;
         }
 
         if (protocol is EConfigType.VLESS or EConfigType.VMess or EConfigType.Trojan &&
             server.GetNetwork() != nameof(ETransport.xhttp))
             server.Extra = string.Empty;
 
-        if (protocol is not (EConfigType.WireGuard or EConfigType.AmneziaWG or EConfigType.ShadowsocksR or EConfigType.SOCKS or EConfigType.Shadowsocks or EConfigType.SSH or EConfigType.Mieru or EConfigType.ShadowQUIC or EConfigType.ExternalCli) &&
+        if (protocol is not (EConfigType.WireGuard or EConfigType.AmneziaWG or EConfigType.ShadowsocksR or EConfigType.SOCKS or EConfigType.Shadowsocks or EConfigType.SSH or EConfigType.Mieru or EConfigType.ShadowQUIC or EConfigType.ExternalCli or EConfigType.UrlTest) &&
             server.StreamSecurity != Constants.StreamSecurity)
         {
             server.Cert = string.Empty;

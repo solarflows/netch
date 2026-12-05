@@ -870,5 +870,11 @@
     "Npcap no compat": "Npcap 未啟用相容",
     "No Npcap": "未裝 Npcap",
     "No VC++ x64": "缺 VC++ x64",
-    "All checks passed": "全部正常"
+    "All checks passed": "全部正常",
+    "URLTest has no eligible candidate nodes selected.": "URLTest 未選擇可用的候選節點。",
+    "Select at least one candidate node.": "請至少選擇一個候選節點。",
+    "Test interval must be at least 10 seconds.": "測速間隔不能少於 10 秒。",
+    "Tolerance cannot be negative.": "容差不能為負數。",
+    "URLTest nodes cannot be shared as links.": "URLTest 節點不支援匯出為分享連結。",
+    "URLTest nodes cannot be imported from share links.": "URLTest 節點不支援從分享連結匯入。"
 }

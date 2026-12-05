@@ -23,4 +23,5 @@ public enum EConfigType
     ShadowQUIC,
     AmneziaWG,
     ExternalCli,
+    UrlTest,
 }

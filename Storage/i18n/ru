@@ -1104,5 +1104,11 @@
   "click to sort ascending": "нажмите для сортировки по возрастанию",
   "click to sort descending": "нажмите для сортировки по убыванию",
   "click to reset": "нажмите для сброса",
-  "{0}: {1} ({2})": "{0}: {1} ({2})"
+  "{0}: {1} ({2})": "{0}: {1} ({2})",
+  "URLTest has no eligible candidate nodes selected.": "Для URLTest не выбраны подходящие узлы-кандидаты.",
+  "Select at least one candidate node.": "Выберите хотя бы один узел-кандидат.",
+  "Test interval must be at least 10 seconds.": "Интервал тестирования должен составлять не менее 10 секунд.",
+  "Tolerance cannot be negative.": "Допуск не может быть отрицательным.",
+  "URLTest nodes cannot be shared as links.": "Узлы URLTest нельзя экспортировать как ссылки.",
+  "URLTest nodes cannot be imported from share links.": "Узлы URLTest нельзя импортировать из ссылок."
 }

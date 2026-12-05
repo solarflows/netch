@@ -859,5 +859,11 @@
     "Npcap no compat": "عدم سازگاری Npcap",
     "No Npcap": "بدون Npcap",
     "No VC++ x64": "بدون VC++ x64",
-    "All checks passed": "همه بررسی‌ها موفق"
+    "All checks passed": "همه بررسی‌ها موفق",
+    "URLTest has no eligible candidate nodes selected.": "هیچ گره کاندیدای معتبری برای URLTest انتخاب نشده است.",
+    "Select at least one candidate node.": "حداقل یک گره کاندیدا انتخاب کنید.",
+    "Test interval must be at least 10 seconds.": "بازه آزمایش باید حداقل ۱۰ ثانیه باشد.",
+    "Tolerance cannot be negative.": "مقدار تلورانس نمی‌تواند منفی باشد.",
+    "URLTest nodes cannot be shared as links.": "گره‌های URLTest را نمی‌توان به عنوان لینک به اشتراک گذاشت.",
+    "URLTest nodes cannot be imported from share links.": "گره‌های URLTest را نمی‌توان از لینک‌های اشتراک وارد کرد."
 }

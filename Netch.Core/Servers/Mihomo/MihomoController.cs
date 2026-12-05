@@ -36,13 +36,72 @@ public sealed class MihomoController : Guard, IServerController
     {
         var address = this.LocalAddress();
         var port = this.Socks5LocalPort();
-        // MainController primes the system DNS cache before starting the proxy.
-        var upstream = (IPAddress.TryParse(Global.Settings.OutboundDNS, out var dns)
-                ? await DnsUtils.LookupAsync(server.Address, dns: dns.ToString(), useCache: false)
-                : null)
-            ?? await DnsUtils.LookupAsync(server.Address)
-            ?? throw new MessageException(i18N.Translate("Lookup Server hostname failed"));
-        var config = MihomoConfig.Build(server, upstream.ToString(), address, port);
+        var dnsServer = IPAddress.TryParse(Global.Settings.OutboundDNS, out var parsedDns) ? parsedDns.ToString() : null;
+
+        Dictionary<string, object?> config;
+        string remoteHost;
+        if (server is UrlTestServer urlTest)
+        {
+            var candidates = UrlTestUtil.ResolveCandidates(urlTest, Global.Settings.Server);
+            if (candidates.Count == 0)
+                throw new MessageException(i18N.Translate("URLTest has no eligible candidate nodes selected."));
+
+            var resolvedByHost = new Dictionary<string, IPAddress?>(StringComparer.OrdinalIgnoreCase);
+            var uniqueHosts = candidates
+                .Select(c => c.Address?.Trim() ?? string.Empty)
+                .Where(h => h.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+            using (var sem = new SemaphoreSlim(8))
+            {
+                var tasks = uniqueHosts.Select(async host =>
+                {
+                    await sem.WaitAsync();
+                    try
+                    {
+                        var ip = (dnsServer != null
+                                ? await DnsUtils.LookupAsync(host, dns: dnsServer, useCache: false)
+                                : null)
+                            ?? await DnsUtils.LookupAsync(host);
+                        lock (resolvedByHost)
+                            resolvedByHost[host] = ip;
+                    }
+                    finally
+                    {
+                        sem.Release();
+                    }
+                });
+                await Task.WhenAll(tasks);
+            }
+
+            var entries = new List<(string Tag, Server Server, string Upstream)>(candidates.Count);
+            for (var i = 0; i < candidates.Count; i++)
+            {
+                var candidate = candidates[i];
+                var host = candidate.Address?.Trim() ?? string.Empty;
+                if (host.Length > 0 && resolvedByHost.TryGetValue(host, out var ip) && ip != null)
+                    entries.Add(($"ut-{i}", candidate, ip.ToString()));
+            }
+
+            if (entries.Count == 0)
+                throw new MessageException(i18N.Translate("Lookup Server hostname failed"));
+
+            config = MihomoConfig.BuildUrlTest(urlTest, entries, address, port);
+            remoteHost = entries[0].Upstream;
+        }
+        else
+        {
+            // MainController primes the system DNS cache before starting the proxy.
+            var upstream = (dnsServer != null
+                    ? await DnsUtils.LookupAsync(server.Address, dns: dnsServer, useCache: false)
+                    : null)
+                ?? await DnsUtils.LookupAsync(server.Address)
+                ?? throw new MessageException(i18N.Translate("Lookup Server hostname failed"));
+            config = MihomoConfig.Build(server, upstream.ToString(), address, port);
+            remoteHost = upstream.ToString();
+        }
+
         var dataDirectory = Path.Combine(Global.NetchDir, "data");
         var configPath = Path.Combine(Global.NetchDir, Constants.TempConfig);
         Directory.CreateDirectory(dataDirectory);
@@ -73,7 +132,7 @@ public sealed class MihomoController : Guard, IServerController
             throw new MessageException(i18N.TranslateFormat("Mihomo failed to start. {0} See logging\\mihomo.log.", error.Message));
         }
 
-        return new SocksServer(localIp.ToString(), port, upstream.ToString());
+        return new SocksServer(localIp.ToString(), port, remoteHost);
     }
 
     protected override void OnStartFailed() { }

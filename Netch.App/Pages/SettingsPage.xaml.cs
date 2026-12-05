@@ -260,7 +260,7 @@ public sealed partial class SettingsPage : Page
     private async Task EditCustomCoreAsync(CustomCore? existing)
     {
         var protocols = ServerEditorHelper.GetOrderedProtocols()
-            .Where(util => util.TypeName != nameof(EConfigType.ExternalCli))
+            .Where(util => util.TypeName is not (nameof(EConfigType.ExternalCli) or nameof(EConfigType.UrlTest)))
             .ToArray();
         var initialProtocol = existing?.Protocol ?? EConfigType.Shadowsocks;
         var protoIndex = Math.Max(0, Array.FindIndex(protocols, u =>

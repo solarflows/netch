@@ -343,7 +343,7 @@ public sealed partial class NodesPage : Page
     }
 
     private static bool IsTestableServer(Server server) =>
-        server.ConfigType != EConfigType.ExternalCli;
+        server.ConfigType is not (EConfigType.ExternalCli or EConfigType.UrlTest);
 
     private Server[] DisplayedServers() =>
         _nodeRows.Select(item => item.Tag).OfType<Server>().ToArray();
@@ -763,7 +763,7 @@ public sealed partial class NodesPage : Page
         _batchDeleteBtn.IsEnabled = count > 0;
 
         var selected = SelectedServers();
-        var eligible = selected.Where(s => s.ConfigType != Netch.Enums.EConfigType.ExternalCli).ToArray();
+        var eligible = selected.Where(s => s.ConfigType is not (Netch.Enums.EConfigType.ExternalCli or Netch.Enums.EConfigType.UrlTest)).ToArray();
         _batchTestBtn.IsEnabled = eligible.Length > 0 && !DelayTestHelper.IsTesting;
         _batchCopyBtn.IsEnabled = eligible.Length > 0;
 
@@ -795,7 +795,7 @@ public sealed partial class NodesPage : Page
             Text = T("Set core", "指定核心"),
             Icon = new FontIcon { Glyph = Icons.Flash }
         };
-        var eligible = targets.Where(s => s.ConfigType != Netch.Enums.EConfigType.ExternalCli).ToArray();
+        var eligible = targets.Where(s => s.ConfigType is not (Netch.Enums.EConfigType.ExternalCli or Netch.Enums.EConfigType.UrlTest)).ToArray();
         if (!HasApplicableCustomCores(eligible))
             return false;
 
@@ -805,7 +805,7 @@ public sealed partial class NodesPage : Page
 
     private void PopulateCoreAssignItems(IList<MenuFlyoutItemBase> items, IReadOnlyList<Server> targets)
     {
-        var eligible = targets.Where(s => s.ConfigType != Netch.Enums.EConfigType.ExternalCli).ToArray();
+        var eligible = targets.Where(s => s.ConfigType is not (Netch.Enums.EConfigType.ExternalCli or Netch.Enums.EConfigType.UrlTest)).ToArray();
         if (eligible.Length == 0)
             return;
 
@@ -845,7 +845,7 @@ public sealed partial class NodesPage : Page
         var snapshot = new List<(Server Server, string? OldId)>(targets.Count);
         foreach (var server in targets)
         {
-            if (server.ConfigType == Netch.Enums.EConfigType.ExternalCli)
+            if (server.ConfigType is Netch.Enums.EConfigType.ExternalCli or Netch.Enums.EConfigType.UrlTest)
                 continue;
             if (core != null && server.ConfigType != core.Protocol)
                 continue;
@@ -925,7 +925,7 @@ public sealed partial class NodesPage : Page
             var selected = SelectedServers();
             if (item.IsSelected && selected.Length > 1)
             {
-                var hasEligible = selected.Any(s => s.ConfigType != Netch.Enums.EConfigType.ExternalCli);
+                var hasEligible = selected.Any(s => s.ConfigType is not (Netch.Enums.EConfigType.ExternalCli or Netch.Enums.EConfigType.UrlTest));
                 if (hasEligible)
                 {
                     menu.Items.Add(MenuItem(TF("Test selected ({0})", "测速所选 ({0})", selected.Length), "\uE945",
@@ -945,7 +945,7 @@ public sealed partial class NodesPage : Page
                 return;
             }
 
-            var canShareOrTest = target.ConfigType != Netch.Enums.EConfigType.ExternalCli;
+            var canShareOrTest = target.ConfigType is not (Netch.Enums.EConfigType.ExternalCli or Netch.Enums.EConfigType.UrlTest);
             if (canShareOrTest)
             {
                 menu.Items.Add(MenuItem(T("Test latency", "测速"), "\uE945",

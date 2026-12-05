@@ -1105,5 +1105,11 @@
   "click to sort ascending": "点击切换升序",
   "click to sort descending": "点击切换降序",
   "click to reset": "点击恢复默认排序",
-  "{0}: {1} ({2})": "{0}：{1}（{2}）"
+  "{0}: {1} ({2})": "{0}：{1}（{2}）",
+  "URLTest has no eligible candidate nodes selected.": "URLTest 未选择可用的候选节点。",
+  "Select at least one candidate node.": "请至少选择一个候选节点。",
+  "Test interval must be at least 10 seconds.": "测速间隔不能少于 10 秒。",
+  "Tolerance cannot be negative.": "容差不能为负数。",
+  "URLTest nodes cannot be shared as links.": "URLTest 节点不支持导出为分享链接。",
+  "URLTest nodes cannot be imported from share links.": "URLTest 节点不支持从分享链接导入。"
 }

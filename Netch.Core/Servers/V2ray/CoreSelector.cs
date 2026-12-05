@@ -26,11 +26,21 @@ public static class CoreSelector
         return server is SocksServer && server.ProtoExtra.Uot != true && CustomCoreHelper.ResolveForServer(server) == null;
     }
 
+    internal static bool CanRunOnMihomo(Server server)
+    {
+        ArgumentNullException.ThrowIfNull(server);
+        return server.ConfigType is not (EConfigType.ExternalCli or EConfigType.UrlTest)
+            && SelectBuiltInCore(server) == CoreKind.Mihomo;
+    }
+
     public static string GetCoreDisplayName(Server server)
     {
         ArgumentNullException.ThrowIfNull(server);
         if (server.ConfigType == EConfigType.ExternalCli)
             return ServerHelper.GetDisplayName(EConfigType.ExternalCli);
+
+        if (server.ConfigType == EConfigType.UrlTest)
+            return "mihomo";
 
         if (CustomCoreHelper.ResolveForServer(server) is { } customCore)
             return customCore.Name;
@@ -50,6 +60,9 @@ public static class CoreSelector
     {
         if (server.ConfigType == EConfigType.ExternalCli)
             return (CoreKind.ExternalCli, null);
+
+        if (server.ConfigType == EConfigType.UrlTest)
+            return (CoreKind.Mihomo, null);
 
         if (CustomCoreHelper.ResolveForServer(server) is { } customCore)
         {
@@ -82,6 +95,9 @@ public static class CoreSelector
                 ? new ExternalCliController(externalCli)
                 : throw new MessageException("Invalid External CLI server configuration.");
         }
+
+        if (server.ConfigType == EConfigType.UrlTest)
+            return new MihomoController();
 
         if (CustomCoreHelper.ResolveForServer(server) is { } customCore)
         {
@@ -127,7 +143,7 @@ public static class CoreSelector
 
     private static bool UsesSingbox(Server server)
     {
-        if (server.ConfigType is EConfigType.TrustTunnel or EConfigType.Mieru or EConfigType.ShadowQUIC or EConfigType.AmneziaWG or EConfigType.ExternalCli)
+        if (server.ConfigType is EConfigType.TrustTunnel or EConfigType.Mieru or EConfigType.ShadowQUIC or EConfigType.AmneziaWG or EConfigType.ExternalCli or EConfigType.UrlTest)
             return false;
 
         var network = server.Network?.Trim().ToLowerInvariant();

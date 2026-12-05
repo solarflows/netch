@@ -25,6 +25,7 @@ public static class ServerHelper
         nameof(EConfigType.HTTP) => "HTTP / HTTPS",
         nameof(EConfigType.ShadowsocksR) => "ShadowsocksR (SSR)",
         nameof(EConfigType.ExternalCli) => i18N.Translate("External CLI"),
+        nameof(EConfigType.UrlTest) => "URLTest",
         _ => util.FullName
     };
 

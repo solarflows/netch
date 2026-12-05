@@ -263,7 +263,7 @@ internal static class NodeEditor
             protocol == EConfigType.ExternalCli ? T("Local SOCKS5 port", "本地 SOCKS5 端口") : T("Port", "端口"),
             server.Port == 0 ? (protocol == EConfigType.ExternalCli ? "1080" : "") : server.Port.ToString());
         fields.Children.Add(name);
-        if (protocol != EConfigType.ExternalCli)
+        if (protocol is not (EConfigType.ExternalCli or EConfigType.UrlTest))
             fields.Children.Add(TwoColumns(address, port, new GridLength(2, GridUnitType.Star), 10));
 
         static void Show(UIElement element, bool visible) =>
@@ -403,7 +403,7 @@ internal static class NodeEditor
             var passBox = Secret(secretLabel, server.Password, s => server.Password = s, addToFields: false);
             fields.Children.Add(TwoColumns(userBox, passBox, new GridLength(1, GridUnitType.Star), 10));
         }
-        else if (protocol != EConfigType.ExternalCli)
+        else if (protocol is not (EConfigType.ExternalCli or EConfigType.UrlTest))
         {
             Secret(secretLabel, server.Password, s => server.Password = s);
         }
@@ -764,6 +764,99 @@ internal static class NodeEditor
                 cliArgsBox.PlaceholderText = "-s 1.2.3.4 -p 2211 -b 127.0.0.1 -l 1080";
                 fields.Children.Add(port);
                 break;
+            case EConfigType.UrlTest:
+                if (server is UrlTestServer urlTest)
+                {
+                    var candidates = UrlTestUtil.GetEligibleCandidates(Global.Settings.Server, existing as UrlTestServer);
+                    var selectedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var resolved in UrlTestUtil.ResolveCandidates(urlTest, candidates))
+                        selectedIds.Add(resolved.Id);
+
+                    var candidateFilter = Input(T("Filter candidate nodes", "筛选候选节点"), string.Empty);
+                    candidateFilter.PlaceholderText = T("Search by name or group…", "按名称或分组搜索…");
+                    fields.Children.Add(candidateFilter);
+
+                    var countLabel = Caption(string.Empty);
+                    fields.Children.Add(countLabel);
+
+                    var checklistPanel = new StackPanel { Spacing = 4 };
+                    var candidateChecks = new List<(Server Candidate, CheckBox Box)>(candidates.Count);
+
+                    void UpdateCandidateCount()
+                    {
+                        countLabel.Text = candidates.Count == 0
+                            ? T("No eligible Mihomo nodes available.", "当前没有可用的 Mihomo 节点。")
+                            : TF("Selected {0} / {1} candidate nodes", "已选 {0} / {1} 个候选节点", selectedIds.Count, candidates.Count);
+                    }
+
+                    foreach (var candidate in candidates)
+                    {
+                        var groupName = NodeGroupHelper.IsManualGroup(candidate.Group)
+                            ? T("Manual", "手动")
+                            : candidate.Group;
+                        var cb = new CheckBox
+                        {
+                            Content = $"{Format.NodeName(candidate)} [{ServerHelper.GetDisplayName(candidate.ConfigType)} · {groupName}]",
+                            IsChecked = selectedIds.Contains(candidate.Id)
+                        };
+                        cb.Checked += (_, _) =>
+                        {
+                            selectedIds.Add(candidate.Id);
+                            UpdateCandidateCount();
+                        };
+                        cb.Unchecked += (_, _) =>
+                        {
+                            selectedIds.Remove(candidate.Id);
+                            UpdateCandidateCount();
+                        };
+                        candidateChecks.Add((candidate, cb));
+                        checklistPanel.Children.Add(cb);
+                    }
+
+                    candidateFilter.TextChanged += (_, _) =>
+                    {
+                        var query = candidateFilter.Text.Trim();
+                        foreach (var (candidate, cb) in candidateChecks)
+                        {
+                            var visible = query.Length == 0
+                                || Format.NodeName(candidate).Contains(query, StringComparison.OrdinalIgnoreCase)
+                                || (candidate.Group ?? string.Empty).Contains(query, StringComparison.OrdinalIgnoreCase);
+                            Show(cb, visible);
+                        }
+                    };
+
+                    UpdateCandidateCount();
+
+                    var checklistScroll = new ScrollViewer
+                    {
+                        MaxHeight = 200,
+                        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                        Content = checklistPanel
+                    };
+                    fields.Children.Add(checklistScroll);
+
+                    Field(T("Test URL", "测速 URL"), urlTest.Url, s => urlTest.Url = s);
+                    var utInterval = Number(T("Test interval (s)", "测速间隔（秒）"), urlTest.IntervalSeconds,
+                        n => urlTest.IntervalSeconds = n ?? 180, min: 10, addToFields: false);
+                    var utTolerance = Number(T("Tolerance (ms)", "容差（毫秒）"), urlTest.Tolerance,
+                        n => urlTest.Tolerance = n ?? 50, min: 0, addToFields: false);
+                    fields.Children.Add(TwoColumns(utInterval, utTolerance, new GridLength(1, GridUnitType.Star), 10));
+                    Toggle(T("Lazy mode (pause background checks when idle)", "懒惰模式（空闲时暂停后台测速）"), urlTest.Lazy,
+                        b => urlTest.Lazy = b ?? true);
+
+                    apply.Add(() =>
+                    {
+                        if (selectedIds.Count == 0)
+                            return T("Select at least one candidate node.", "请至少选择一个候选节点。");
+
+                        urlTest.Outbounds = candidates
+                            .Where(c => selectedIds.Contains(c.Id))
+                            .Select(c => c.Id)
+                            .ToList();
+                        return null;
+                    });
+                }
+                break;
         }
 
         ComboBox? transportBox = null;
@@ -794,7 +887,7 @@ internal static class NodeEditor
             RefreshTransport();
         }
 
-        if (protocol is not (EConfigType.WireGuard or EConfigType.AmneziaWG or EConfigType.ShadowsocksR or EConfigType.SOCKS or EConfigType.Shadowsocks or EConfigType.SSH or EConfigType.Mieru or EConfigType.ShadowQUIC or EConfigType.ExternalCli))
+        if (protocol is not (EConfigType.WireGuard or EConfigType.AmneziaWG or EConfigType.ShadowsocksR or EConfigType.SOCKS or EConfigType.Shadowsocks or EConfigType.SSH or EConfigType.Mieru or EConfigType.ShadowQUIC or EConfigType.ExternalCli or EConfigType.UrlTest))
         {
             var initialSecurity = server.StreamSecurity == Constants.StreamSecurityReality
                 ? Constants.StreamSecurityReality
@@ -895,7 +988,7 @@ internal static class NodeEditor
             RefreshSecurity();
         }
 
-        if (protocol != EConfigType.ExternalCli)
+        if (protocol is not (EConfigType.ExternalCli or EConfigType.UrlTest))
         {
             var protocolCores = CustomCoreHelper.GetForProtocol(protocol);
             if (protocolCores.Count > 0 || !string.IsNullOrWhiteSpace(extra.CustomCoreId))
@@ -935,6 +1028,11 @@ internal static class NodeEditor
                 if (!ushort.TryParse(port.Text.Trim(), out number) || number == 0)
                     return T("Enter a port between 1 and 65535.", "请输入 1 至 65535 之间的端口。");
                 server.Address = "127.0.0.1";
+            }
+            else if (protocol == EConfigType.UrlTest)
+            {
+                server.Address = "127.0.0.1";
+                number = 1;
             }
             else
             {
