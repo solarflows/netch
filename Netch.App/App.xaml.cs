@@ -37,16 +37,38 @@ public partial class App : Application
         Session.Current.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(Session.State) && Session.Current.IsRunning && Global.Settings.MinimizeWhenStarted)
-                HideToTray();
+                HideToTray(showHint: false);
         };
+
+        if (Global.Settings.RunAtStartup)
+        {
+            try
+            {
+                Utils.Utils.RegisterNetchStartupItem();
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Failed to sync startup task");
+            }
+        }
+
+        var startSilent = Program.IsAutostartLaunch && Global.Settings.RunAtStartupMinimized;
 
         MainWindow = new MainWindow();
         Tray.Current.Initialize();
         Program.SingleInstance.StartListening(OnInstanceMessage);
-        MainWindow.Activate();
 
-        if (!Global.Settings.OnboardingCompleted && SceneService.Scenes.Count == 0 && Global.Settings.Server.Count == 0)
-            OpenWizard();
+        if (startSilent)
+        {
+            MainWindow.AppWindow.Hide();
+        }
+        else
+        {
+            MainWindow.Activate();
+
+            if (!Global.Settings.OnboardingCompleted && SceneService.Scenes.Count == 0 && Global.Settings.Server.Count == 0)
+                OpenWizard();
+        }
 
         var startupScene = (Global.Settings.StartupSceneId is { } startupId
             ? SceneService.Scenes.FirstOrDefault(scene => scene.Id == startupId)
@@ -92,13 +114,13 @@ public partial class App : Application
 
     public static void ShowMainWindow() => MainWindow?.BringToFront();
 
-    public static void HideToTray()
+    public static void HideToTray(bool showHint = true)
     {
         if (MainWindow is not { AppWindow.IsVisible: true })
             return;
 
         MainWindow.AppWindow.Hide();
-        if (_closeHintShown)
+        if (!showHint || _closeHintShown)
             return;
 
         _closeHintShown = true;

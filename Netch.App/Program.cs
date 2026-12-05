@@ -14,10 +14,13 @@ public static class Program
     /// <summary>Single-instance mutex key so only one Netch instance runs at a time.</summary>
     public static readonly SingleInstanceService SingleInstance = new($"Global\\{nameof(Netch)}");
 
+    public static bool IsAutostartLaunch { get; private set; }
+
 #pragma warning disable VSTHRD002 // Main runs once; blocking here is intended.
     [STAThread]
     private static void Main(string[] args)
     {
+        IsAutostartLaunch = args.Any(a => string.Equals(a, Constants.Parameter.Autostart, StringComparison.OrdinalIgnoreCase));
         if (args.Contains(Constants.Parameter.ForceUpdate))
             Flags.AlwaysShowNewVersionFound = true;
 

@@ -197,7 +197,7 @@ public static class Utils
             td.Principal.RunLevel = TaskRunLevel.Highest;
 
             td.Triggers.Add(new LogonTrigger());
-            td.Actions.Add(new ExecAction(Global.NetchExecutable));
+            td.Actions.Add(new ExecAction(Global.NetchExecutable, Constants.Parameter.Autostart));
 
             td.Settings.ExecutionTimeLimit = TimeSpan.Zero;
             td.Settings.DisallowStartIfOnBatteries = false;

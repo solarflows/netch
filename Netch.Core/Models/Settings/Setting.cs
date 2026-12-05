@@ -107,6 +107,11 @@ public class Setting
     public bool RunAtStartup { get; set; } = false;
 
     /// <summary>
+    ///     开机启动时是否静默隐藏到托盘
+    /// </summary>
+    public bool RunAtStartupMinimized { get; set; } = true;
+
+    /// <summary>
     ///     服务器选择位置
     /// </summary>
     public int ServerComboBoxSelectedIndex { get; set; } = -1;

@@ -429,4 +429,13 @@ public class UiAndCoreEnhancements
             Netch.Global.Settings.DelayTestTimeout = previousTimeout;
         }
     }
+
+    [TestMethod]
+    public void StartupDefaultsEnableHideOnBootAndDefineAutostartParameter()
+    {
+        var defaults = new Setting();
+        Assert.IsTrue(defaults.RunAtStartupMinimized);
+        Assert.IsFalse(defaults.RunAtStartup);
+        Assert.AreEqual("--autostart", Netch.Constants.Parameter.Autostart);
+    }
 }

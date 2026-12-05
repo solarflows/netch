@@ -24,6 +24,7 @@ public static class Constants
     {
         public const int Show = 1;
         public const string ForceUpdate = "-forceUpdate";
+        public const string Autostart = "--autostart";
     }
 
     public const string TUN2SocksFile = "bin\\tun2socks-windows-amd64-v3.exe";

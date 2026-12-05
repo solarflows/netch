@@ -136,7 +136,7 @@ public sealed partial class MainWindow : Window
         if (Global.Settings.ExitWhenClosed)
             await App.ExitAsync();
         else
-            App.HideToTray();
+            App.HideToTray(showHint: true);
     }
 
     public ElementTheme Theme => RootGrid.RequestedTheme;

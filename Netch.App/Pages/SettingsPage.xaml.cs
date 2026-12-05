@@ -104,9 +104,12 @@ public sealed partial class SettingsPage : Page
             App.MainWindow?.ReloadLanguage();
         });
 
+        var startupMinimized = SettingToggle(settings.RunAtStartupMinimized, v => settings.RunAtStartupMinimized = v);
+        startupMinimized.IsEnabled = settings.RunAtStartup;
         var startup = SettingToggle(settings.RunAtStartup, b =>
         {
             settings.RunAtStartup = b;
+            startupMinimized.IsEnabled = b;
             Utils.Utils.RegisterNetchStartupItem();
         });
         var autoStart = SettingToggle(settings.StartWhenOpened, v => settings.StartWhenOpened = v);
@@ -115,15 +118,24 @@ public sealed partial class SettingsPage : Page
             [T("Minimize to tray", "最小化到托盘"), T("Exit", "退出")], settings.ExitWhenClosed ? 1 : 0);
         BindSelection(close, index => index == 1, () => settings.ExitWhenClosed, value => settings.ExitWhenClosed = value);
 
+        var startupScene = (settings.StartupSceneId is { } startupId
+            ? SceneService.Scenes.FirstOrDefault(scene => scene.Id == startupId)
+            : null) ?? Session.Current.CurrentScene;
+        var autoStartSubtitle = startupScene != null
+            ? TF("Auto-connect: {0}", "自动连接：{0}", startupScene.Name)
+            : T("Connect the startup or last used scene", "自动连接启动场景或最近使用的场景");
+
         return Stack(
             Group(T("Appearance and language", "外观与语言"),
                 SettingRow(Icons.Theme, T("Appearance", "外观"), theme),
                 SettingRow(Icons.Language, T("Language", "语言"), language)),
             Group(T("Startup and window", "启动与窗口"),
                 SettingRow(Icons.Power, T("Start at sign-in", "开机启动"), startup, T("Run as administrator", "以管理员身份启动")),
-                SettingRow(Icons.Play, T("Start automatically at launch", "启动后自动开启"), autoStart,
-                    T("Connect the startup or last used scene", "自动连接启动场景或最近使用的场景")),
-                SettingRow(Icons.Minimize, T("Minimize to tray when started", "启动后最小化到托盘"), minimizeOnStart),
+                SettingRow(Icons.Minimize, T("Hide to tray at sign-in", "开机启动时隐藏到托盘"), startupMinimized,
+                    T("Start silently in the notification area without affecting auto-connect", "开机自启静默驻留通知区域，不影响自动开启场景")),
+                SettingRow(Icons.Play, T("Start automatically at launch", "启动后自动开启"), autoStart, autoStartSubtitle),
+                SettingRow(Icons.Minimize, T("Minimize to tray after connecting", "连接成功后最小化到托盘"), minimizeOnStart,
+                    T("Hide the window once a scene connects", "场景启动加速成功后自动隐藏窗口")),
                 SettingRow(Icons.CloseWindow, T("When closing the window", "关闭窗口时"), close)));
     }
 
