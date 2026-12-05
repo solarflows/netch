@@ -4,6 +4,7 @@ using System.IO;
 using System.Net;
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Xml.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Netch.Controllers;
 using Netch.Models;
@@ -395,7 +396,15 @@ public class CoreAssets
     [DoNotParallelize]
     public void PrereleaseVersionOrderingAndBilingualReleaseNotesParseCorrectly()
     {
-        Assert.AreEqual("2.1.1", UpdateChecker.Version);
+        var propsDir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (propsDir != null && !File.Exists(Path.Combine(propsDir.FullName, "Directory.Build.props")))
+            propsDir = propsDir.Parent;
+        Assert.IsNotNull(propsDir, "Could not locate Directory.Build.props from test output directory.");
+        var expectedVersion = XDocument.Load(Path.Combine(propsDir.FullName, "Directory.Build.props"))
+            .Root?.Element("PropertyGroup")?.Element("Version")?.Value.Trim();
+        Assert.IsFalse(string.IsNullOrEmpty(expectedVersion));
+        Assert.AreEqual(expectedVersion, UpdateChecker.Version);
+        Assert.IsTrue(VersionUtil.CompareVersion("2.1.1.1", "2.1.1") > 0);
         Assert.AreEqual("2.0.0", UpdateChecker.ResolveVersion("2.0.0"));
         Assert.AreEqual("2.0.0-beta4", UpdateChecker.ResolveVersion("2.0.0-beta4"));
         Assert.AreEqual("2.0.0-beta4", UpdateChecker.ResolveVersion("2.0.0-beta4+19c547e"));
