@@ -68,6 +68,7 @@ jobs:
 
           git merge-base --is-ancestor $upstreamSha HEAD
           $isAncestor = ($LASTEXITCODE -eq 0)
+          $global:LASTEXITCODE = 0
 
           "upstream_sha=$upstreamSha" | Out-File -Append -Encoding UTF8 -FilePath $Env:GITHUB_OUTPUT
           if ($isAncestor -and $env:FORCE_SYNC -ne 'true') {
@@ -78,6 +79,7 @@ jobs:
             Write-Host "Upstream update detected or force_sync requested: $upstreamSha"
             "has_update=true" | Out-File -Append -Encoding UTF8 -FilePath $Env:GITHUB_OUTPUT
           }
+          exit 0
 
       - name: Merge upstream safely
         id: merge_upstream
@@ -102,6 +104,7 @@ jobs:
 
           git merge --no-edit --no-commit upstream_remote/v2
           $mergeExit = $LASTEXITCODE
+          $global:LASTEXITCODE = 0
 
           $conflicts = @(git diff --name-only --diff-filter=U | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
           if ($conflicts.Count -gt 0) {
@@ -128,7 +131,9 @@ jobs:
           }
 
           git diff --cached --quiet
-          if ($LASTEXITCODE -eq 0) {
+          $noStagedChanges = ($LASTEXITCODE -eq 0)
+          $global:LASTEXITCODE = 0
+          if ($noStagedChanges) {
             Write-Host "Merge produced no staged changes. Aborting empty merge."
             git merge --abort
             "synced=false" | Out-File -Append -Encoding UTF8 -FilePath $Env:GITHUB_OUTPUT
@@ -143,6 +148,7 @@ jobs:
           }
 
           "synced=true" | Out-File -Append -Encoding UTF8 -FilePath $Env:GITHUB_OUTPUT
+          exit 0
 
       - name: Setup .NET
         if: steps.merge_upstream.outputs.synced == 'true'
@@ -199,6 +205,7 @@ jobs:
           }
 
           "gate_passed=true" | Out-File -Append -Encoding UTF8 -FilePath $Env:GITHUB_OUTPUT
+          exit 0
 
       - name: Bump version, push branches, and trigger release
         if: steps.quality_gate.outputs.gate_passed == 'true'
@@ -241,6 +248,7 @@ jobs:
             }
           }
           $ghReleases = gh release list -R "${{ github.repository }}" --limit 100 --json tagName --jq '.[].tagName' 2>$null
+          $global:LASTEXITCODE = 0
           foreach ($tag in @($ghReleases)) {
             if (-not [string]::IsNullOrWhiteSpace($tag)) {
               [void]$existingTags.Add($tag.Trim())
@@ -279,3 +287,4 @@ jobs:
             gh workflow run "release.yml" --ref $newVer -f "version=$newVer" -f "publish_release=true"
             if ($LASTEXITCODE -ne 0) { throw "Failed to trigger release.yml for $newVer." }
           }
+          exit 0
