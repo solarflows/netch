@@ -217,9 +217,9 @@ public class Setting
 
     public string GitHubMirror { get; set; } = "";
 
-    public string ModeRepository { get; set; } = "netchx/netch";
+    public string ModeRepository { get; set; } = "solarflows/netch";
 
-    public string ModeBranch { get; set; } = "v2";
+    public string ModeBranch { get; set; } = "main";
 
     public string ModeRepositoryPath { get; set; } = "Storage/mode";
 

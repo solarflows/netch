@@ -217,10 +217,12 @@ public static class Configuration
             settings.WebProxy.DefaultBypass = WebProxyConfig.DefaultBypassValue;
 
         if (string.Equals(settings.ModeRepository, "netchx/netch", StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(settings.ModeBranch, "main", StringComparison.Ordinal) &&
+            (string.Equals(settings.ModeBranch, "main", StringComparison.Ordinal) ||
+             string.Equals(settings.ModeBranch, "v2", StringComparison.Ordinal)) &&
             string.Equals(settings.ModeRepositoryPath, "Storage/mode", StringComparison.Ordinal))
         {
-            settings.ModeBranch = "v2";
+            settings.ModeRepository = "solarflows/netch";
+            settings.ModeBranch = "main";
         }
 
         NormalizeDelaySettings(settings);

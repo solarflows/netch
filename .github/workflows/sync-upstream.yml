@@ -1,0 +1,281 @@
+name: Sync Upstream and Auto Release
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      force_sync:
+        description: 'Force sync check even if upstream commit is already an ancestor of main'
+        type: boolean
+        required: false
+        default: false
+      auto_release:
+        description: 'Tag and trigger Netch Release CI after successful sync and verification'
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: sync-upstream-main
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync Upstream (netchx/netch v2)
+    runs-on: windows-2025
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configure Git
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Fetch upstream v2
+        shell: pwsh
+        run: |
+          $upstreamUrl = 'https://github.com/netchx/netch.git'
+          if (git remote | Where-Object { $_ -eq 'upstream_remote' }) {
+            git remote set-url upstream_remote $upstreamUrl
+          }
+          else {
+            git remote add upstream_remote $upstreamUrl
+          }
+          git fetch --no-tags upstream_remote v2
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to fetch upstream_remote/v2.' }
+
+      - name: Check for upstream updates
+        id: check_update
+        shell: pwsh
+        env:
+          FORCE_SYNC: ${{ inputs.force_sync }}
+        run: |
+          $upstreamSha = (git rev-parse upstream_remote/v2).Trim()
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($upstreamSha)) {
+            throw 'Failed to resolve upstream_remote/v2.'
+          }
+
+          git merge-base --is-ancestor $upstreamSha HEAD
+          $isAncestor = ($LASTEXITCODE -eq 0)
+
+          "upstream_sha=$upstreamSha" | Out-File -Append -Encoding UTF8 -FilePath $Env:GITHUB_OUTPUT
+          if ($isAncestor -and $env:FORCE_SYNC -ne 'true') {
+            Write-Host "Upstream v2 ($upstreamSha) is already integrated into main."
+            "has_update=false" | Out-File -Append -Encoding UTF8 -FilePath $Env:GITHUB_OUTPUT
+          }
+          else {
+            Write-Host "Upstream update detected or force_sync requested: $upstreamSha"
+            "has_update=true" | Out-File -Append -Encoding UTF8 -FilePath $Env:GITHUB_OUTPUT
+          }
+
+      - name: Merge upstream safely
+        id: merge_upstream
+        if: steps.check_update.outputs.has_update == 'true'
+        shell: pwsh
+        env:
+          UPSTREAM_SHA: ${{ steps.check_update.outputs.upstream_sha }}
+        run: |
+          function Get-PropsVersion([string]$XmlContent) {
+            if ($XmlContent -match '<Version>\s*([^<\s]+)\s*</Version>') {
+              return $Matches[1].Trim()
+            }
+            return ''
+          }
+
+          $ourVer = Get-PropsVersion (Get-Content -LiteralPath 'Directory.Build.props' -Raw -Encoding UTF8)
+          $upPropsRaw = (git show 'upstream_remote/v2:Directory.Build.props' 2>$null) -join "`n"
+          $upVer = Get-PropsVersion $upPropsRaw
+
+          "our_ver=$ourVer" | Out-File -Append -Encoding UTF8 -FilePath $Env:GITHUB_OUTPUT
+          "up_ver=$upVer" | Out-File -Append -Encoding UTF8 -FilePath $Env:GITHUB_OUTPUT
+
+          git merge --no-edit --no-commit upstream_remote/v2
+          $mergeExit = $LASTEXITCODE
+
+          $conflicts = @(git diff --name-only --diff-filter=U | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+          if ($conflicts.Count -gt 0) {
+            Write-Host "Conflicts detected in: $($conflicts -join ', ')"
+            if ($conflicts -contains 'Directory.Build.props') {
+              git checkout --ours Directory.Build.props
+              git add Directory.Build.props
+            }
+
+            $remaining = @(git diff --name-only --diff-filter=U | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            if ($remaining.Count -gt 0) {
+              Write-Host "::warning title=Sync Deferred (Code Conflict)::Substantive conflict in: $($remaining -join ', '). Aborting merge to protect custom features."
+              git diff
+              git merge --abort
+              "synced=false" | Out-File -Append -Encoding UTF8 -FilePath $Env:GITHUB_OUTPUT
+              exit 0
+            }
+          }
+          elseif ($mergeExit -ne 0) {
+            Write-Host "::warning title=Sync Deferred::git merge returned $mergeExit without standard conflict markers. Aborting."
+            git merge --abort
+            "synced=false" | Out-File -Append -Encoding UTF8 -FilePath $Env:GITHUB_OUTPUT
+            exit 0
+          }
+
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Merge produced no staged changes. Aborting empty merge."
+            git merge --abort
+            "synced=false" | Out-File -Append -Encoding UTF8 -FilePath $Env:GITHUB_OUTPUT
+            exit 0
+          }
+
+          $shortSha = $env:UPSTREAM_SHA.Substring(0, [Math]::Min(8, $env:UPSTREAM_SHA.Length))
+          git commit -m "merge: sync upstream netchx/netch@v2 ($shortSha)"
+          if ($LASTEXITCODE -ne 0) {
+            git merge --abort
+            throw 'Failed to commit upstream merge.'
+          }
+
+          "synced=true" | Out-File -Append -Encoding UTF8 -FilePath $Env:GITHUB_OUTPUT
+
+      - name: Setup .NET
+        if: steps.merge_upstream.outputs.synced == 'true'
+        uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Quality gate and unit tests
+        id: quality_gate
+        if: steps.merge_upstream.outputs.synced == 'true'
+        shell: pwsh
+        run: |
+          $gateFailed = $false
+
+          $checks = @(
+            @{ Path = 'Netch.Core/Controllers/UpdateChecker.cs'; Patterns = @('Owner = @"solarflows"', 'Repo = @"netch"') },
+            @{ Path = 'Netch.Core/Models/Settings/Setting.cs'; Patterns = @('ModeRepository \{ get; set; \} = "solarflows/netch"', 'RunAtStartupMinimized') },
+            @{ Path = 'Storage/mode/Other/Antigravity.json'; Patterns = @() },
+            @{ Path = 'Netch.Core/Servers/UrlTest/UrlTestServer.cs'; Patterns = @() },
+            @{ Path = 'Netch.App/Services/TrayIcon.cs'; Patterns = @('NIN_SELECT') },
+            @{ Path = 'Netch.Core/Utils/DelayTestHelper.cs'; Patterns = @('BulkCooldown') }
+          )
+
+          foreach ($check in $checks) {
+            if (-not (Test-Path -LiteralPath $check.Path)) {
+              Write-Host "::warning title=Quality Gate::Missing required custom file: $($check.Path)"
+              $gateFailed = $true
+              continue
+            }
+            if ($check.Patterns.Count -gt 0) {
+              $content = Get-Content -LiteralPath $check.Path -Raw -Encoding UTF8
+              foreach ($pattern in $check.Patterns) {
+                if ($content -notmatch $pattern) {
+                  Write-Host "::warning title=Quality Gate::Missing custom signature '$pattern' in $($check.Path)"
+                  $gateFailed = $true
+                }
+              }
+            }
+          }
+
+          if (-not $gateFailed) {
+            dotnet test .\Tests\Tests.csproj -c Release -p:Platform=x64
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "::warning title=Quality Gate::Unit tests failed after upstream merge."
+              $gateFailed = $true
+            }
+          }
+
+          if ($gateFailed) {
+            Write-Host "::warning::Quality gate failed. Resetting main to origin/main to protect custom features."
+            git reset --hard origin/main
+            "gate_passed=false" | Out-File -Append -Encoding UTF8 -FilePath $Env:GITHUB_OUTPUT
+            exit 0
+          }
+
+          "gate_passed=true" | Out-File -Append -Encoding UTF8 -FilePath $Env:GITHUB_OUTPUT
+
+      - name: Bump version, push branches, and trigger release
+        if: steps.quality_gate.outputs.gate_passed == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OUR_VER: ${{ steps.merge_upstream.outputs.our_ver }}
+          UP_VER: ${{ steps.merge_upstream.outputs.up_ver }}
+          UPSTREAM_SHA: ${{ steps.check_update.outputs.upstream_sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          AUTO_RELEASE: ${{ inputs.auto_release }}
+        run: |
+          function Parse-Ver([string]$Raw) {
+            if ($Raw -match '^(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?') {
+              return [pscustomobject]@{
+                Base = [version]"$($Matches[1]).$($Matches[2]).$($Matches[3])"
+                Rev  = if ($Matches[4]) { [int]$Matches[4] } else { 0 }
+              }
+            }
+            return $null
+          }
+
+          $ourParsed = Parse-Ver $env:OUR_VER
+          if (-not $ourParsed) { throw "Failed to parse current Directory.Build.props version '$($env:OUR_VER)'." }
+
+          $upParsed = Parse-Ver $env:UP_VER
+          if ($upParsed -and $upParsed.Base -gt $ourParsed.Base) {
+            $targetBase = $upParsed.Base.ToString()
+            $targetRev = 1
+          }
+          else {
+            $targetBase = $ourParsed.Base.ToString()
+            $targetRev = $ourParsed.Rev + 1
+          }
+
+          $existingTags = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+          foreach ($line in @(git ls-remote --tags origin)) {
+            if ($line -match 'refs/tags/([^\^]+)$') {
+              [void]$existingTags.Add($Matches[1])
+            }
+          }
+          $ghReleases = gh release list -R "${{ github.repository }}" --limit 100 --json tagName --jq '.[].tagName' 2>$null
+          foreach ($tag in @($ghReleases)) {
+            if (-not [string]::IsNullOrWhiteSpace($tag)) {
+              [void]$existingTags.Add($tag.Trim())
+            }
+          }
+
+          while ($existingTags.Contains("$targetBase.$targetRev")) {
+            $targetRev++
+          }
+          $newVer = "$targetBase.$targetRev"
+          Write-Host "Computed next version: $newVer (ours: $($env:OUR_VER), upstream: $($env:UP_VER))"
+
+          $propsPath = 'Directory.Build.props'
+          $propsContent = Get-Content -LiteralPath $propsPath -Raw -Encoding UTF8
+          $updatedProps = [regex]::Replace($propsContent, '<Version>[^<]+</Version>', "<Version>$newVer</Version>", 1)
+          [System.IO.File]::WriteAllText((Join-Path $PWD $propsPath), $updatedProps, [System.Text.UTF8Encoding]::new($false))
+
+          git add $propsPath
+          git commit -m "chore(release): bump version to $newVer for upstream sync"
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to commit version bump.' }
+
+          git push origin "$($env:UPSTREAM_SHA):refs/heads/upstream-v2" --force
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to push upstream-v2 mirror branch.' }
+
+          git push origin main
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to push main branch.' }
+
+          $shouldRelease = ($env:EVENT_NAME -ne 'workflow_dispatch') -or ($env:AUTO_RELEASE -ne 'false')
+          if ($shouldRelease) {
+            git tag -a $newVer -m "Release $newVer"
+            if ($LASTEXITCODE -ne 0) { throw "Failed to create tag $newVer." }
+
+            git push origin "refs/tags/$newVer"
+            if ($LASTEXITCODE -ne 0) { throw "Failed to push tag $newVer." }
+
+            gh workflow run "release.yml" --ref $newVer -f "version=$newVer" -f "publish_release=true"
+            if ($LASTEXITCODE -ne 0) { throw "Failed to trigger release.yml for $newVer." }
+          }

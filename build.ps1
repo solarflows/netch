@@ -230,8 +230,8 @@ try {
 	)
 	if (-not [string]::IsNullOrWhiteSpace($Version)) {
 		$normalizedVersion = $Version.Trim().TrimStart('v', 'V')
-		if ($normalizedVersion -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$') {
-			throw "Invalid Version '$Version'. Expected SemVer (for example: 2.0.0 or 2.0.0-beta1)."
+		if ($normalizedVersion -notmatch '^\d+\.\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$') {
+			throw "Invalid Version '$Version'. Expected SemVer or 4-part version (for example: 2.0.0, 2.1.1.8, or 2.0.0-beta1)."
 		}
 		$publishArgs += "-p:Version=$normalizedVersion"
 	}

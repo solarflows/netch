@@ -473,17 +473,33 @@ public class CoreAssets
     [TestMethod]
     public void DefaultModeBranchIsV2AndMigratesUntouchedMain()
     {
-        var defaults = new Setting();
-        Assert.AreEqual("v2", defaults.ModeBranch);
+        Assert.AreEqual("solarflows", UpdateChecker.Owner);
+        Assert.AreEqual("netch", UpdateChecker.Repo);
+        Assert.AreEqual("https://github.com/solarflows/netch", UpdateChecker.ProjectUrl);
 
-        var untouched = new Setting
+        var defaults = new Setting();
+        Assert.AreEqual("solarflows/netch", defaults.ModeRepository);
+        Assert.AreEqual("main", defaults.ModeBranch);
+
+        var untouchedMain = new Setting
         {
             ModeRepository = "netchx/netch",
             ModeBranch = "main",
             ModeRepositoryPath = "Storage/mode"
         };
-        Configuration.CheckSetting(untouched);
-        Assert.AreEqual("v2", untouched.ModeBranch);
+        Configuration.CheckSetting(untouchedMain);
+        Assert.AreEqual("solarflows/netch", untouchedMain.ModeRepository);
+        Assert.AreEqual("main", untouchedMain.ModeBranch);
+
+        var untouchedV2 = new Setting
+        {
+            ModeRepository = "netchx/netch",
+            ModeBranch = "v2",
+            ModeRepositoryPath = "Storage/mode"
+        };
+        Configuration.CheckSetting(untouchedV2);
+        Assert.AreEqual("solarflows/netch", untouchedV2.ModeRepository);
+        Assert.AreEqual("main", untouchedV2.ModeBranch);
 
         var customRepo = new Setting
         {
@@ -492,6 +508,7 @@ public class CoreAssets
             ModeRepositoryPath = "Storage/mode"
         };
         Configuration.CheckSetting(customRepo);
+        Assert.AreEqual("custom/netch", customRepo.ModeRepository);
         Assert.AreEqual("main", customRepo.ModeBranch);
 
         var customBranch = new Setting
@@ -501,6 +518,7 @@ public class CoreAssets
             ModeRepositoryPath = "Storage/mode"
         };
         Configuration.CheckSetting(customBranch);
+        Assert.AreEqual("netchx/netch", customBranch.ModeRepository);
         Assert.AreEqual("dev", customBranch.ModeBranch);
     }
 }

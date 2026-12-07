@@ -11,9 +11,9 @@ namespace Netch.Controllers;
 
 public static class UpdateChecker
 {
-    public const string Owner = @"NetchX";
-    public const string Repo = @"Netch";
-    public const string ProjectUrl = @"https://github.com/NetchX/Netch";
+    public const string Owner = @"solarflows";
+    public const string Repo = @"netch";
+    public const string ProjectUrl = @"https://github.com/solarflows/netch";
 
     public const string Name = @"Netch";
     public const string Copyright = @"Copyright © 2019 - 2026";

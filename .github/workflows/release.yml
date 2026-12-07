@@ -6,10 +6,15 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Dry-run package version label (no leading v, e.g. 2.0.0 or 2.0.0-beta1; does not publish a GitHub Release)'
+        description: 'Package version label (no leading v, e.g. 2.0.0, 2.1.1.8, or 2.0.0-beta1)'
         required: false
         default: ''
         type: string
+      publish_release:
+        description: 'Publish a GitHub Release when triggered via workflow_dispatch (requires a valid version)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -27,9 +32,11 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PUBLISH_RELEASE: ${{ inputs.publish_release }}
           REF_NAME: ${{ github.ref_name }}
+          GITHUB_REF_FULL: ${{ github.ref }}
         run: |
-          $semVerPattern = '^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$'
+          $semVerPattern = '^\d+\.\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$'
           $rawTag = if ($env:EVENT_NAME -eq 'workflow_dispatch' -and -not [string]::IsNullOrWhiteSpace($env:INPUT_VERSION)) {
             $env:INPUT_VERSION.Trim()
           }
@@ -38,7 +45,7 @@ jobs:
           }
           $isSemVer = $rawTag -match $semVerPattern
           if ($env:EVENT_NAME -eq 'push' -and -not $isSemVer) {
-            throw "Release tag '$rawTag' must be a SemVer tag without a leading 'v' (for example: 2.0.0 or 2.0.0-beta1)."
+            throw "Release tag '$rawTag' must be a SemVer or 4-part version tag without a leading 'v' (for example: 2.0.0, 2.1.1.8, or 2.0.0-beta1)."
           }
           if ($env:EVENT_NAME -eq 'workflow_dispatch' -and -not [string]::IsNullOrWhiteSpace($env:INPUT_VERSION) -and -not $isSemVer) {
             $candidate = $rawTag.TrimStart('v', 'V')
@@ -49,8 +56,15 @@ jobs:
           }
           $releaseTag = $rawTag -replace '[^0-9A-Za-z._-]', '-'
           $buildVersion = if ($isSemVer) { $rawTag } else { '' }
+          $shouldPublish = if (($env:EVENT_NAME -eq 'push' -and $env:GITHUB_REF_FULL.StartsWith('refs/tags/')) -or ($env:EVENT_NAME -eq 'workflow_dispatch' -and $env:INPUT_PUBLISH_RELEASE -eq 'true' -and $isSemVer)) {
+            'true'
+          }
+          else {
+            'false'
+          }
           echo "RELEASE_TAG=$releaseTag" | Out-File -Append -Encoding UTF8 -FilePath $Env:GITHUB_ENV
           echo "BUILD_VERSION=$buildVersion" | Out-File -Append -Encoding UTF8 -FilePath $Env:GITHUB_ENV
+          echo "SHOULD_PUBLISH_RELEASE=$shouldPublish" | Out-File -Append -Encoding UTF8 -FilePath $Env:GITHUB_ENV
           echo "WINUI_SELF_CONTAINED_PACKAGE_NAME=Netch-$releaseTag-winui-x64-self-contained" | Out-File -Append -Encoding UTF8 -FilePath $Env:GITHUB_ENV
           echo "WINUI_FRAMEWORK_DEPENDENT_PACKAGE_NAME=Netch-$releaseTag-winui-x64-framework-dependent" | Out-File -Append -Encoding UTF8 -FilePath $Env:GITHUB_ENV
 
@@ -137,7 +151,7 @@ jobs:
             for ($i = 0; $i -lt $modes.Count; $i++) {
               $blobs[[IO.Path]::GetRelativePath($modeRoot, $modes[$i].FullName)] = $ids[$i]
             }
-            @{ Source='netchx/netch/v2/Storage/mode'; Blobs=$blobs } | ConvertTo-Json -Depth 4 |
+            @{ Source='solarflows/netch/main/Storage/mode'; Blobs=$blobs } | ConvertTo-Json -Depth 4 |
               Set-Content -LiteralPath (Join-Path $modeRoot '.manifest.json') -Encoding utf8
             $zipPath = Join-Path $PWD "$($target.PackageName).zip"
             [IO.Compression.ZipFile]::CreateFromDirectory($winuiPackage, $zipPath, [IO.Compression.CompressionLevel]::SmallestSize, $false)
@@ -215,19 +229,20 @@ jobs:
           Get-Content release-notes.md -Encoding UTF8
 
       - name: Release
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        if: env.SHOULD_PUBLISH_RELEASE == 'true'
         uses: softprops/action-gh-release@v3.0.4
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          name: ${{ github.ref_name }}
-          prerelease: ${{ contains(github.ref, '-') }}
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: ${{ env.RELEASE_TAG }}
+          prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
           draft: false
           body_path: release-notes.md
           files: ${{ env.WINUI_SELF_CONTAINED_PACKAGE_NAME }}.zip
 
       - name: Upload additional release assets
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        if: env.SHOULD_PUBLISH_RELEASE == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -237,5 +252,5 @@ jobs:
             "${{ env.WINUI_FRAMEWORK_DEPENDENT_PACKAGE_NAME }}.zip"
             "${{ env.WINUI_FRAMEWORK_DEPENDENT_PACKAGE_NAME }}.7z"
           )
-          gh release upload "${{ github.ref_name }}" @extraAssets --repo "${{ github.repository }}" --clobber
+          gh release upload "${{ env.RELEASE_TAG }}" @extraAssets --repo "${{ github.repository }}" --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Uploading additional release assets failed.' }
