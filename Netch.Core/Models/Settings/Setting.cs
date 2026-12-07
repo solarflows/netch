@@ -1,5 +1,7 @@
 ﻿using System.Text.Json;
+using System.Text.Json.Serialization;
 using Netch.Enums;
+using Netch.Services;
 
 namespace Netch.Models;
 
@@ -217,11 +219,16 @@ public class Setting
 
     public string GitHubMirror { get; set; } = "";
 
-    public string ModeRepository { get; set; } = "solarflows/netch";
+    public List<string> CustomGitHubMirrors { get; set; } = new();
 
-    public string ModeBranch { get; set; } = "main";
+    public string ModeRepository { get; set; } = ModeRuleSource.Repository;
 
-    public string ModeRepositoryPath { get; set; } = "Storage/mode";
+    public string ModeBranch { get; set; } = ModeRuleSource.Branch;
+
+    public string ModeRepositoryPath { get; set; } = ModeRuleSource.Directory;
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ModeRulesMigrated { get; set; }
 
     public List<CustomCore> CustomCores { get; set; } = new();
 

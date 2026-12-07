@@ -16,6 +16,9 @@ public static class ShareLink
         if (server.ConfigType == EConfigType.UrlTest)
             throw new NotSupportedException(i18N.Translate("URLTest nodes cannot be shared as links."));
 
+        if (!string.IsNullOrWhiteSpace(server.Cert) && server is not ShadowsocksServer)
+            return GetNetchLink(server);
+
         var link = ServerHelper.GetUtilByTypeName(server.ConfigType.ToString()).GetShareLink(server);
         return string.IsNullOrWhiteSpace(link) ? GetNetchLink(server) : link;
     }

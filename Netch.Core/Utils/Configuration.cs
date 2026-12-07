@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using Netch.Enums;
 using Netch.JsonConverter;
 using Netch.Models;
+using Netch.Services;
 
 namespace Netch.Utils;
 
@@ -194,6 +195,19 @@ public static class Configuration
                 ? EndpointPresetHelper.FormatStunEndpoint(host, port)
                 : null);
 
+        settings.GitHubMirror = GitHubRateLimitPolicy.TryNormalizeHttpsUrl(settings.GitHubMirror, out var normalizedMirror)
+            ? normalizedMirror
+            : string.Empty;
+        if (settings.DownloadChannel == DownloadChannel.GitHubMirror && settings.GitHubMirror.Length == 0)
+            settings.GitHubMirror = Constants.GitHubMirrorPresets[0];
+
+        settings.CustomGitHubMirrors = EndpointPresetHelper.NormalizeCustomList(
+            settings.CustomGitHubMirrors,
+            Constants.GitHubMirrorPresets,
+            raw => GitHubRateLimitPolicy.TryNormalizeHttpsUrl(raw, out var norm) ? norm : null);
+        if (settings.GitHubMirror.Length > 0)
+            EndpointPresetHelper.RecordCustomValue(settings.CustomGitHubMirrors, Constants.GitHubMirrorPresets, settings.GitHubMirror);
+
         if (settings.AutoCheckUpdateIntervalHours < 0)
         {
             settings.AutoCheckUpdateIntervalHours = settings.CheckUpdateWhenOpened
@@ -216,13 +230,17 @@ public static class Configuration
         if (string.IsNullOrWhiteSpace(settings.WebProxy.DefaultBypass))
             settings.WebProxy.DefaultBypass = WebProxyConfig.DefaultBypassValue;
 
-        if (string.Equals(settings.ModeRepository, "netchx/netch", StringComparison.OrdinalIgnoreCase) &&
-            (string.Equals(settings.ModeBranch, "main", StringComparison.Ordinal) ||
-             string.Equals(settings.ModeBranch, "v2", StringComparison.Ordinal)) &&
-            string.Equals(settings.ModeRepositoryPath, "Storage/mode", StringComparison.Ordinal))
+        if (ModeRuleSource.IsLegacy(settings))
         {
-            settings.ModeRepository = "solarflows/netch";
-            settings.ModeBranch = "main";
+            settings.ModeRepository = ModeRuleSource.Repository;
+            settings.ModeBranch = ModeRuleSource.Branch;
+        }
+        else if (string.Equals(settings.ModeRepository, ModeRuleSource.LegacyRepository, StringComparison.OrdinalIgnoreCase) &&
+                 settings.ModeBranch is "v2" or "main" &&
+                 string.Equals(settings.ModeRepositoryPath, ModeRuleSource.Directory, StringComparison.Ordinal))
+        {
+            settings.ModeRepository = ModeRuleSource.Repository;
+            settings.ModeBranch = ModeRuleSource.Branch;
         }
 
         NormalizeDelaySettings(settings);

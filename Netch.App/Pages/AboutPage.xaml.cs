@@ -94,9 +94,11 @@ public sealed partial class AboutPage : Page
         reopen.Padding = new Thickness(7, 4, 7, 4);
         var footer = Center(Row(reopen, Caption("·  © Netch contributors")));
         var cards = TwoColumns(Card(diag, 14), Card(credits, 14), new GridLength(1, GridUnitType.Star));
-        var layout = Body(heading, cards, new Border(), footer);
-        layout.RowDefinitions[2].Height = new GridLength(1, GridUnitType.Star);
-        layout.RowDefinitions[3].Height = GridLength.Auto;
+        var content = Stack(heading, cards);
+        content.Spacing = 11;
+        var layout = Body(Scroll(content, rightGutter: 0), footer);
+        layout.RowDefinitions[0].Height = new GridLength(1, GridUnitType.Star);
+        layout.RowDefinitions[1].Height = GridLength.Auto;
         Content = Ui.Page(layout);
     }
 
@@ -122,12 +124,12 @@ public sealed partial class AboutPage : Page
             items.Add(TF("Missing {0} files", "缺失 {0} 个文件", env.AllMissingBinFiles.Count));
         if (env.IsBfeRunning == false)
             items.Add(T("BFE stopped", "BFE 未运行"));
-        if (!env.SupportsAvx2V3)
-            items.Add(T("No AVX2", "无 AVX2"));
         if (env.Npcap == NpcapStatus.MissingWinPcapCompat)
             items.Add(T("Npcap no compat", "Npcap 未开兼容"));
         else if (env.Npcap == NpcapStatus.Missing)
-            items.Add(T("No Npcap", "未装 Npcap"));
+            items.Add(i18N.Translate("Neither Npcap nor WinPcap is installed"));
+        else if (env.Npcap == NpcapStatus.Incomplete)
+            items.Add(EnvironmentChecker.FormatNpcapStatus(env.Npcap));
         if (!env.HasVcRedistX64)
             items.Add(T("No VC++ x64", "缺 VC++ x64"));
 

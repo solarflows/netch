@@ -27,7 +27,7 @@ public static class Constants
         public const string Autostart = "--autostart";
     }
 
-    public const string TUN2SocksFile = "bin\\tun2socks-windows-amd64-v3.exe";
+    public const string TUN2SocksFile = "bin\\tun2socks-windows-amd64.exe";
     public const string WintunDllFile = "bin\\wintun.dll";
     public const string DisableModeDirectoryFileName = "disabled";
 
@@ -93,6 +93,16 @@ public static class Constants
         "1.1.1.1",
         "8.8.8.8",
         "9.9.9.9"
+    ];
+
+    public static readonly IReadOnlyList<string> GitHubMirrorPresets =
+    [
+        "https://edgeone.gh-proxy.org",
+        "https://cdn.gh-proxy.org",
+        "https://hk.gh-proxy.org",
+        "https://gh-proxy.org",
+        "https://v6.gh-proxy.org",
+        "https://wget.la"
     ];
 
 

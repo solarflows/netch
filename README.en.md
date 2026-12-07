@@ -47,7 +47,7 @@
 | Mode | Mechanism | Best For | Extra Requirements |
 | --- | --- | --- | --- |
 | **Process Mode** | NetFilter driver (`nfdriver.sys`) intercepting by process & target IP | Recommended for PC games; supports live connection monitor & hot rules | Windows BFE service running |
-| **TUN Mode** | WinTUN + tun2socks + built-in AioDNS (UDP / TCP / DoT / DoH) | Hard-to-hook games, UWP apps, and global/split routing | CPU with AVX2 (`x86-64-v3`) |
+| **TUN Mode** | WinTUN + tun2socks + built-in AioDNS (UDP / TCP / DoT / DoH) | Hard-to-hook games, UWP apps, and global/split routing | Supports x64 CPUs without AVX2 |
 | **Share Mode** | `pcap2socks` packet capture & forwarding | Consoles (PS / Xbox / Switch) and LAN devices | Npcap & VC++ x64 Redistributable |
 | **Web Proxy** | Local mixed port + WinINet / PAC system proxy | Browsers and everyday web traffic; driverless, no UDP needed | None |
 
@@ -96,7 +96,7 @@ Built-in support for **19 proxy protocols**, plus **External CLI** nodes and **p
 | --- | :---: | --- |
 | **Self-Contained** `*-winui-x64-self-contained.zip / .7z` (Recommended) | **None** | Bundles `.NET 10` and `Windows App SDK 2.7`. Extract and run (except **Share Mode**). |
 | **Framework-Dependent** `*-winui-x64-framework-dependent.zip / .7z` | **1** | Requires **[.NET 10 Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)** (`winget install Microsoft.DotNet.Runtime.10`). |
-| **Share Mode Only** (Console / LAN, applies to both packages) | **2** | 1. **[Npcap](https://npcap.com/)**: You **must check `Install Npcap in WinPcap API-compatible Mode`** during setup.<br />2. **[VC++ 2015–2022 Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe)** (`winget install Microsoft.VCRedist.2015+.x64`), required by `bin/pcap2socks.exe`. |
+| **Share Mode Only** (Console / LAN, applies to both packages) | **2** | 1. **[Npcap](https://npcap.com/)**: You **must check `Install Npcap in WinPcap API-compatible Mode`** during setup.<br />2. **[VC++ v14 Redistributable (x64)](https://aka.ms/vc14/vc_redist.x64.exe)** (`winget install Microsoft.VCRedist.2015+.x64`), required by `bin/pcap2socks.exe`. |
 
 <a id="faq"></a>
 
@@ -104,7 +104,6 @@ Built-in support for **19 proxy protocols**, plus **External CLI** nodes and **p
 <summary>FAQ</summary>
 
 - **Missing `bin/` files warning**: Antivirus software commonly quarantines `nfdriver.sys`, `Redirector.bin`, `nfapi.dll`, `RouteHelper.bin`, `wintun.dll`, or `bin/sing_box/libcronet.dll`. Add the Netch folder to your antivirus exclusion list and re-extract the archive.
-- **TUN mode fails to start on older PCs or VMs**: `bin/tun2socks-windows-amd64-v3.exe` requires a CPU with **AVX2 (`x86-64-v3`)** (enable AVX2 passthrough in VMs). If unsupported, use Process Mode or Web Proxy instead.
 - **Windows on ARM64**: The UI and **Web Proxy mode** run under x64 emulation, but x64 kernel drivers (`nfdriver.sys` / `wintun.dll`) cannot load, so Process Mode and TUN Mode are unavailable.
 
 </details>
@@ -125,6 +124,8 @@ cd Netch
 .\build.ps1 -Configuration Release -OutputPath release                                        # Self-contained .NET 10 runtime (default)
 .\build.ps1 -Configuration Release -OutputPath release-framework-dependent -SelfContained $false # System .NET 10 Runtime
 ```
+
+Use `-OutputPath artifacts/test-win-x64` to keep local test builds under `artifacts/`. Each build recreates the specified output directory.
 
 ## Acknowledgments
 

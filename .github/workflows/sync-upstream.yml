@@ -165,8 +165,9 @@ jobs:
 
           $checks = @(
             @{ Path = 'Netch.Core/Controllers/UpdateChecker.cs'; Patterns = @('Owner = @"solarflows"', 'Repo = @"netch"') },
-            @{ Path = 'Netch.Core/Models/Settings/Setting.cs'; Patterns = @('ModeRepository \{ get; set; \} = "solarflows/netch"', 'RunAtStartupMinimized') },
-            @{ Path = 'Storage/mode/Other/Antigravity.json'; Patterns = @() },
+            @{ Path = 'Netch.Core/Services/ModeRuleSource.cs'; Patterns = @('Repository = "solarflows/netch"', 'Branch = "main"') },
+            @{ Path = 'Netch.Core/Models/Settings/Setting.cs'; Patterns = @('RunAtStartupMinimized') },
+            @{ Path = 'Storage/mode-v2/Antigravity.json'; Patterns = @() },
             @{ Path = 'Netch.Core/Servers/UrlTest/UrlTestServer.cs'; Patterns = @() },
             @{ Path = 'Netch.App/Services/TrayIcon.cs'; Patterns = @('NIN_SELECT') },
             @{ Path = 'Netch.Core/Utils/DelayTestHelper.cs'; Patterns = @('BulkCooldown') }
