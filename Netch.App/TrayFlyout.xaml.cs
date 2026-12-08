@@ -211,6 +211,14 @@ public sealed partial class TrayFlyout : Window, INotifyPropertyChanged
 
     public string UploadRate(ulong bytesPerSecond) => Format.Rate(bytesPerSecond);
 
+    public string TotalBytesText(ulong totalBytes) => Format.Bytes(totalBytes);
+
+    public string DownloadTip(ulong totalBytes, ulong bytesPerSecond) =>
+        $"↓ {Format.Bytes(totalBytes)} ({Format.Rate(bytesPerSecond)})";
+
+    public string UploadTip(ulong totalBytes, ulong bytesPerSecond) =>
+        $"↑ {Format.Bytes(totalBytes)} ({Format.Rate(bytesPerSecond)})";
+
     public string NatText(string? result)
     {
         var text = Format.Nat(result);

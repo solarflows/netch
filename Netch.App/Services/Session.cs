@@ -75,6 +75,9 @@ public sealed partial class Session : ObservableObject
     public partial ulong TotalBytes { get; private set; }
 
     [ObservableProperty]
+    public partial ulong TotalUploadedBytes { get; private set; }
+
+    [ObservableProperty]
     public partial ulong BytesPerSecond { get; private set; }
 
     [ObservableProperty]
@@ -385,7 +388,7 @@ public sealed partial class Session : ObservableObject
     {
         Latency = null;
         NatResult = null;
-        TotalBytes = BytesPerSecond = UploadBytesPerSecond = _lastUploadedBytes = 0;
+        TotalBytes = TotalUploadedBytes = BytesPerSecond = UploadBytesPerSecond = _lastUploadedBytes = 0;
         TrafficAvailable = false;
         _rateHistory.Clear();
         for (var i = 0; i < RateHistoryLength; i++)
@@ -401,6 +404,7 @@ public sealed partial class Session : ObservableObject
         BytesPerSecond = downloaded >= TotalBytes ? downloaded - TotalBytes : 0;
         UploadBytesPerSecond = uploaded >= _lastUploadedBytes ? uploaded - _lastUploadedBytes : 0;
         TotalBytes = downloaded;
+        TotalUploadedBytes = uploaded;
         _lastUploadedBytes = uploaded;
 
         _rateHistory.Dequeue();

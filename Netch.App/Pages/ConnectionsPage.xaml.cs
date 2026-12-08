@@ -334,7 +334,8 @@ public sealed partial class ConnectionsPage : Page
         _telemetryText = Caption(string.Empty);
         _telemetryText.FontFamily = new FontFamily("Consolas");
         _telemetryText.FontSize = 12;
-        _telemetryText.MaxWidth = 230;
+        _telemetryText.Width = 196;
+        _telemetryText.TextAlignment = TextAlignment.Right;
         _telemetryText.TextTrimming = TextTrimming.CharacterEllipsis;
         _telemetryText.VerticalAlignment = VerticalAlignment.Center;
 

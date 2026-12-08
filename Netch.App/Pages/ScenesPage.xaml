@@ -332,12 +332,21 @@
                             <TextBlock Style="{StaticResource StatLabelStyle}" Text="NAT" />
                         </StackPanel>
                     </Button>
-                    <StackPanel Padding="6,2" Visibility="{x:Bind Session.TrafficAvailable, Mode=OneWay}">
-                        <TextBlock Style="{StaticResource StatValueStyle}" Text="{x:Bind h:Format.Rate(Session.BytesPerSecond), Mode=OneWay}" />
-                        <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Spacing="4">
-                            <FontIcon FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Glyph="&#xE896;" />
-                            <TextBlock Style="{StaticResource StatLabelStyle}" Text="{x:Bind TotalText(Session.TotalBytes), Mode=OneWay}" />
-                        </StackPanel>
+                    <StackPanel
+                        MinWidth="136"
+                        Padding="6,2"
+                        Background="Transparent"
+                        ToolTipService.ToolTip="{x:Bind TrafficTip(Session.TotalUploadedBytes, Session.TotalBytes, Session.UploadBytesPerSecond, Session.BytesPerSecond), Mode=OneWay}"
+                        Visibility="{x:Bind Session.TrafficAvailable, Mode=OneWay}">
+                        <TextBlock
+                            FontFamily="Consolas"
+                            Style="{StaticResource StatValueStyle}"
+                            Text="{x:Bind h:Format.Rate(Session.BytesPerSecond), Mode=OneWay}" />
+                        <TextBlock
+                            HorizontalAlignment="Right"
+                            FontFamily="Consolas"
+                            Style="{StaticResource StatLabelStyle}"
+                            Text="{x:Bind TrafficTotalsText(Session.TotalUploadedBytes, Session.TotalBytes), Mode=OneWay}" />
                     </StackPanel>
                 </StackPanel>
             </Grid>

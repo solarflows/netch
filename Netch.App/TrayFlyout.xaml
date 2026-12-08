@@ -112,38 +112,62 @@
             </Grid.ColumnDefinitions>
             <StackPanel
                 Grid.Column="0"
+                Background="Transparent"
                 Orientation="Horizontal"
                 Spacing="4"
+                ToolTipService.ToolTip="{x:Bind DownloadTip(Session.TotalBytes, Session.BytesPerSecond), Mode=OneWay}"
                 Visibility="{x:Bind Session.TrafficAvailable, Mode=OneWay}">
                 <FontIcon
+                    VerticalAlignment="Center"
                     FontSize="10"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     Glyph="&#xE74B;" />
-                <TextBlock
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    Style="{StaticResource CaptionTextBlockStyle}"
-                    FontFamily="Consolas"
-                    FontSize="11"
-                    TextTrimming="CharacterEllipsis"
-                    Text="{x:Bind DownloadRate(Session.BytesPerSecond), Mode=OneWay}" />
+                <StackPanel>
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        FontFamily="Consolas"
+                        FontSize="11"
+                        TextTrimming="CharacterEllipsis"
+                        Text="{x:Bind DownloadRate(Session.BytesPerSecond), Mode=OneWay}" />
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        FontFamily="Consolas"
+                        FontSize="10"
+                        TextTrimming="CharacterEllipsis"
+                        Text="{x:Bind TotalBytesText(Session.TotalBytes), Mode=OneWay}" />
+                </StackPanel>
             </StackPanel>
             <StackPanel
                 Grid.Column="1"
                 HorizontalAlignment="Center"
+                Background="Transparent"
                 Orientation="Horizontal"
                 Spacing="4"
+                ToolTipService.ToolTip="{x:Bind UploadTip(Session.TotalUploadedBytes, Session.UploadBytesPerSecond), Mode=OneWay}"
                 Visibility="{x:Bind Session.TrafficAvailable, Mode=OneWay}">
                 <FontIcon
+                    VerticalAlignment="Center"
                     FontSize="10"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     Glyph="&#xE74A;" />
-                <TextBlock
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    Style="{StaticResource CaptionTextBlockStyle}"
-                    FontFamily="Consolas"
-                    FontSize="11"
-                    TextTrimming="CharacterEllipsis"
-                    Text="{x:Bind UploadRate(Session.UploadBytesPerSecond), Mode=OneWay}" />
+                <StackPanel>
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        FontFamily="Consolas"
+                        FontSize="11"
+                        TextTrimming="CharacterEllipsis"
+                        Text="{x:Bind UploadRate(Session.UploadBytesPerSecond), Mode=OneWay}" />
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        FontFamily="Consolas"
+                        FontSize="10"
+                        TextTrimming="CharacterEllipsis"
+                        Text="{x:Bind TotalBytesText(Session.TotalUploadedBytes), Mode=OneWay}" />
+                </StackPanel>
             </StackPanel>
             <TextBlock
                 Grid.Column="2"

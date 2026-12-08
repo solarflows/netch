@@ -178,6 +178,13 @@ public sealed partial class ScenesPage : Page, INotifyPropertyChanged
 
     public string TotalText(ulong totalBytes) => Format.Bytes(totalBytes);
 
+    public string TrafficTotalsText(ulong uploadedBytes, ulong downloadedBytes) =>
+        $"↑ {Format.Bytes(uploadedBytes)} · ↓ {Format.Bytes(downloadedBytes)}";
+
+    public string TrafficTip(ulong uploadedBytes, ulong downloadedBytes, ulong uploadRate, ulong downloadRate) =>
+        $"↓ {Format.Bytes(downloadedBytes)} ({Format.Rate(downloadRate)})\n" +
+        $"↑ {Format.Bytes(uploadedBytes)} ({Format.Rate(uploadRate)})";
+
     public bool HasText(string? text) => !string.IsNullOrEmpty(text);
 
     private void Tray_PropertyChanged(object? sender, PropertyChangedEventArgs e)
