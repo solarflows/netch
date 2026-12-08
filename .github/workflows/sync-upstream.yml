@@ -233,29 +233,37 @@ jobs:
           if (-not $ourParsed) { throw "Failed to parse current Directory.Build.props version '$($env:OUR_VER)'." }
 
           $upParsed = Parse-Ver $env:UP_VER
-          if ($upParsed -and $upParsed.Base -gt $ourParsed.Base) {
-            $targetBase = $upParsed.Base.ToString()
-            $targetRev = 1
+          $targetBase = if ($upParsed -and $upParsed.Base -gt $ourParsed.Base) {
+            $upParsed.Base.ToString()
           }
           else {
-            $targetBase = $ourParsed.Base.ToString()
-            $targetRev = $ourParsed.Rev + 1
+            $ourParsed.Base.ToString()
           }
 
           $existingTags = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+          $maxRev = $ourParsed.Rev
           foreach ($line in @(git ls-remote --tags origin)) {
             if ($line -match 'refs/tags/([^\^]+)$') {
-              [void]$existingTags.Add($Matches[1])
+              $t = $Matches[1]
+              [void]$existingTags.Add($t)
+              if ($t -match '^2\.\d+\.\d+\.(\d+)(?:-|$)' -and [int]$Matches[1] -gt $maxRev) {
+                $maxRev = [int]$Matches[1]
+              }
             }
           }
           $ghReleases = gh release list -R "${{ github.repository }}" --limit 100 --json tagName --jq '.[].tagName' 2>$null
           $global:LASTEXITCODE = 0
           foreach ($tag in @($ghReleases)) {
             if (-not [string]::IsNullOrWhiteSpace($tag)) {
-              [void]$existingTags.Add($tag.Trim())
+              $t = $tag.Trim()
+              [void]$existingTags.Add($t)
+              if ($t -match '^2\.\d+\.\d+\.(\d+)(?:-|$)' -and [int]$Matches[1] -gt $maxRev) {
+                $maxRev = [int]$Matches[1]
+              }
             }
           }
 
+          $targetRev = $maxRev + 1
           while ($existingTags.Contains("$targetBase.$targetRev")) {
             $targetRev++
           }
