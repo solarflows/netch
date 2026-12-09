@@ -1307,6 +1307,8 @@ public sealed partial class ConnectionsPage : Page
                 AddInspectorField(T("Parent", "父进程"), conn.ParentName);
             _inspectorStateVal = AddInspectorField(T("Protocol / State", "协议 / 状态"), FormatConnectionState(conn));
             AddInspectorField(T("Destination", "目标"), conn.Endpoint);
+            if (conn.LocalPort != 0)
+                AddInspectorField(T("Local port", "本地端口"), conn.LocalPort.ToString());
             AddInspectorField(T("Rule", "命中规则"), conn.IsDirect
                 ? T("Direct (ETW)", "直连 (ETW)")
                 : string.IsNullOrEmpty(conn.MatchedRule)
@@ -1320,7 +1322,7 @@ public sealed partial class ConnectionsPage : Page
                 _inspectorCloseReasonContainer.Visibility = Visibility.Collapsed;
             _inspectorFields.Children.Add(_inspectorCloseReasonContainer);
 
-            _inspectorCloseBtn = PopulateQuickRuleButtons(conn.RemoteIp, conn.ProcessName, conn.Id, conn.CanClose,
+            _inspectorCloseBtn = PopulateQuickRuleButtons(conn.RemoteIp, conn.ProcessName, conn.Id, conn.CanClose, conn.Protocol,
                 $"{conn.ProcessName}({conn.Pid}) {conn.Protocol} {conn.Endpoint} [{(conn.IsDirect ? T("Direct", "直连") : conn.MatchedRule)}]");
             _inspectorCard.Visibility = Visibility.Visible;
             _inspectorScroll.ChangeView(null, 0, null, disableAnimation: true);
@@ -1337,6 +1339,8 @@ public sealed partial class ConnectionsPage : Page
             if (!string.IsNullOrEmpty(ev.ParentName))
                 AddInspectorField(T("Parent", "父进程"), ev.ParentName);
             AddInspectorField(T("Destination", "目标"), ev.Endpoint);
+            if (ev.LocalPort != 0)
+                AddInspectorField(T("Local port", "本地端口"), ev.LocalPort.ToString());
             AddInspectorField(T("Matched rule", "命中规则"), string.IsNullOrEmpty(ev.MatchedRule) ? ev.RuleSource : $"{ev.MatchedRule} ({ev.RuleSource})");
             if (ev.UpBytes > 0 || ev.DownBytes > 0)
                 AddInspectorField(T("Traffic", "流量"), $"↑ {Format.Bytes(ev.UpBytes)} · ↓ {Format.Bytes(ev.DownBytes)}");
@@ -1346,7 +1350,7 @@ public sealed partial class ConnectionsPage : Page
                 AddInspectorField(T("Detail", "详情"), ev.Detail);
 
             var isStillActive = ev.ConnectionId != 0 && _tracker.ActiveConnections.Any(a => a.Id == ev.ConnectionId && a.CanClose);
-            PopulateQuickRuleButtons(ev.RemoteIp, ev.ProcessName, ev.ConnectionId, isStillActive, ev.FormatLogLine());
+            PopulateQuickRuleButtons(ev.RemoteIp, ev.ProcessName, ev.ConnectionId, isStillActive, ev.Protocol, ev.FormatLogLine());
             _inspectorCard.Visibility = Visibility.Visible;
             _inspectorScroll.ChangeView(null, 0, null, disableAnimation: true);
             return;
@@ -1382,7 +1386,7 @@ public sealed partial class ConnectionsPage : Page
         return (new StackPanel { Spacing = 2, Children = { title, val } }, val);
     }
 
-    private Button? PopulateQuickRuleButtons(string remoteIp, string processName, ulong connectionId, bool canClose, string copyPayload)
+    private Button? PopulateQuickRuleButtons(string remoteIp, string processName, ulong connectionId, bool canClose, string protocol, string copyPayload)
     {
         _inspectorActions.Children.Add(Caption(T("Quick rules & actions", "快速规则与操作")));
 
@@ -1420,7 +1424,7 @@ public sealed partial class ConnectionsPage : Page
         Button? closeBtn = null;
         if (canClose && connectionId != 0)
         {
-            closeBtn = Button(T("Close connection", "断开此连接"), () =>
+            closeBtn = Button(protocol == "UDP" ? T("Close shared UDP relay", "断开共享 UDP 中继") : T("Close connection", "断开此连接"), () =>
             {
                 _tracker.CloseConnection(connectionId);
                 RenderInspector();
@@ -1484,7 +1488,7 @@ public sealed partial class ConnectionsPage : Page
         if (conn.CanClose)
         {
             menu.Items.Add(new MenuFlyoutSeparator());
-            menu.Items.Add(Ui.MenuItem(T("Close connection", "断开连接"), Icons.CloseWindow,
+            menu.Items.Add(Ui.MenuItem(conn.Protocol == "UDP" ? T("Close shared UDP relay", "断开共享 UDP 中继") : T("Close connection", "断开连接"), Icons.CloseWindow,
                 () => _tracker.CloseConnection(conn.Id), destructive: true));
         }
 

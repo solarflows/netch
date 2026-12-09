@@ -8,7 +8,7 @@ public static class ModeRuleSource
 {
     public const string Repository = "solarflows/netch";
     public const string LegacyRepository = "netchx/netch";
-    public const string Branch = "main";
+    public const string Branch = "v2";
     public const string Directory = "Storage/mode-v2";
     public const string LegacyDirectory = "Storage/mode";
     public const string Key = Repository + "/" + Branch + "/" + Directory;
@@ -18,7 +18,7 @@ public static class ModeRuleSource
         IsOfficial(settings) && settings.ModeBranch == Branch && settings.ModeRepositoryPath == Directory;
 
     internal static bool IsLegacy(Setting settings) =>
-        IsOfficialOrUpstream(settings) && settings.ModeBranch is Branch or "v2" && settings.ModeRepositoryPath == LegacyDirectory;
+        IsOfficialOrUpstream(settings) && settings.ModeBranch is Branch or "main" && settings.ModeRepositoryPath == LegacyDirectory;
 
     internal static bool IsOfficialOrUpstream(Setting settings) =>
         IsOfficial(settings) || string.Equals(settings.ModeRepository, LegacyRepository, StringComparison.OrdinalIgnoreCase);

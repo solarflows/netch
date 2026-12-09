@@ -235,7 +235,7 @@ public static class Configuration
             settings.ModeRepository = ModeRuleSource.Repository;
             settings.ModeBranch = ModeRuleSource.Branch;
         }
-        else if (string.Equals(settings.ModeRepository, ModeRuleSource.LegacyRepository, StringComparison.OrdinalIgnoreCase) &&
+        else if (ModeRuleSource.IsOfficialOrUpstream(settings) &&
                  settings.ModeBranch is "v2" or "main" &&
                  string.Equals(settings.ModeRepositoryPath, ModeRuleSource.Directory, StringComparison.Ordinal))
         {

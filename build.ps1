@@ -129,7 +129,7 @@ function Copy-BundledModes {
 		$paths[$old] = [IO.Path]::ChangeExtension($old, '.json')
 	}
 
-	$manifest = @{ Source = 'solarflows/netch/main/Storage/mode-v2'; Blobs = $blobs }
+	$manifest = @{ Source = 'solarflows/netch/v2/Storage/mode-v2'; Blobs = $blobs }
 	$manifest | ConvertTo-Json -Depth 4 |
 		Set-Content -LiteralPath (Join-Path $ModeRoot '.manifest.json') -Encoding utf8
 	@{ Manifest = $manifest; Paths = $paths } | ConvertTo-Json -Depth 5 |

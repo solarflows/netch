@@ -486,7 +486,7 @@ public class CoreAssets
 
         var defaults = new Setting();
         Assert.AreEqual("solarflows/netch", defaults.ModeRepository);
-        Assert.AreEqual("main", defaults.ModeBranch);
+        Assert.AreEqual("v2", defaults.ModeBranch);
         Assert.AreEqual("Storage/mode-v2", defaults.ModeRepositoryPath);
 
         var untouchedMain = new Setting
@@ -497,7 +497,7 @@ public class CoreAssets
         };
         Configuration.CheckSetting(untouchedMain);
         Assert.AreEqual("solarflows/netch", untouchedMain.ModeRepository);
-        Assert.AreEqual("main", untouchedMain.ModeBranch);
+        Assert.AreEqual("v2", untouchedMain.ModeBranch);
 
         var untouchedV2 = new Setting
         {
@@ -507,7 +507,7 @@ public class CoreAssets
         };
         Configuration.CheckSetting(untouchedV2);
         Assert.AreEqual("solarflows/netch", untouchedV2.ModeRepository);
-        Assert.AreEqual("main", untouchedV2.ModeBranch);
+        Assert.AreEqual("v2", untouchedV2.ModeBranch);
 
         var customRepo = new Setting
         {

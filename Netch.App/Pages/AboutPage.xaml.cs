@@ -61,7 +61,7 @@ public sealed partial class AboutPage : Page
         var names = Caption("sing-box · Mihomo · Xray-core · tun2socks · WinTUN · pcap2socks · NetFilter SDK · Serilog · Windows App SDK");
         names.TextWrapping = TextWrapping.Wrap;
         var credits = Stack(Text(T("Open-source acknowledgments", "开源致谢"), strong: true), names,
-            Row(Caption("GPL-3.0"), Link(T("View license", "查看许可证"), UpdateChecker.ProjectUrl + "/blob/main/LICENSE")));
+            Row(Caption("GPL-3.0"), Link(T("View license", "查看许可证"), UpdateChecker.ProjectUrl + "/blob/v2/LICENSE")));
         var logo = Center(new Image
         {
             Width = 80,
@@ -122,6 +122,8 @@ public sealed partial class AboutPage : Page
         var items = new List<string>();
         if (env.AllMissingBinFiles.Count > 0)
             items.Add(TF("Missing {0} files", "缺失 {0} 个文件", env.AllMissingBinFiles.Count));
+        if (env.OutdatedProcessFiles.Count > 0)
+            items.Add(i18N.Translate("Outdated Process mode files"));
         if (env.IsBfeRunning == false)
             items.Add(T("BFE stopped", "BFE 未运行"));
         if (env.Npcap == NpcapStatus.MissingWinPcapCompat)
