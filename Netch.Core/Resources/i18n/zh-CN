@@ -1158,5 +1158,10 @@
   "VMess and VLESS on Xray, excluding XHTTP": "适用于 Xray 的 VMess 和 VLESS 节点，XHTTP 除外",
   "Connect the last used scene": "自动连接最近使用的场景",
   "The node changed. Reopen the editor and try again.": "节点已变更，请重新打开编辑器。",
-  "Disable legacy V2Ray Mux for XHTTP.": "请为 XHTTP 关闭旧 V2Ray Mux。"
+  "Disable legacy V2Ray Mux for XHTTP.": "请为 XHTTP 关闭旧 V2Ray Mux。",
+  "Shunt": "分流",
+  "Shunt nodes cannot be shared as links.": "分流节点不支持导出为分享链接。",
+  "Shunt nodes cannot be imported from share links.": "分流节点不支持从分享链接导入。",
+  "Select a default outbound for the shunt node.": "请为分流节点选择默认兜底出口。",
+  "Select an outbound for each enabled shunt rule.": "请为每条启用的分流规则选择目标出口。"
 }

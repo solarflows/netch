@@ -29,7 +29,7 @@ public static class CoreSelector
     internal static bool CanRunOnMihomo(Server server)
     {
         ArgumentNullException.ThrowIfNull(server);
-        return server.ConfigType is not (EConfigType.ExternalCli or EConfigType.UrlTest)
+        return server.ConfigType is not (EConfigType.ExternalCli or EConfigType.UrlTest or EConfigType.Shunt)
             && SelectBuiltInCore(server) == CoreKind.Mihomo;
     }
 
@@ -39,7 +39,7 @@ public static class CoreSelector
         if (server.ConfigType == EConfigType.ExternalCli)
             return ServerHelper.GetDisplayName(EConfigType.ExternalCli);
 
-        if (server.ConfigType == EConfigType.UrlTest)
+        if (server.ConfigType is EConfigType.UrlTest or EConfigType.Shunt)
             return "mihomo";
 
         if (CustomCoreHelper.ResolveForServer(server) is { } customCore)
@@ -96,7 +96,7 @@ public static class CoreSelector
                 : throw new MessageException("Invalid External CLI server configuration.");
         }
 
-        if (server.ConfigType == EConfigType.UrlTest)
+        if (server.ConfigType is EConfigType.UrlTest or EConfigType.Shunt)
             return new MihomoController();
 
         if (CustomCoreHelper.ResolveForServer(server) is { } customCore)
@@ -144,7 +144,7 @@ public static class CoreSelector
 
     private static bool UsesSingbox(Server server)
     {
-        if (server.ConfigType is EConfigType.TrustTunnel or EConfigType.Mieru or EConfigType.ShadowQUIC or EConfigType.AmneziaWG or EConfigType.ExternalCli or EConfigType.UrlTest)
+        if (server.ConfigType is EConfigType.TrustTunnel or EConfigType.Mieru or EConfigType.ShadowQUIC or EConfigType.AmneziaWG or EConfigType.ExternalCli or EConfigType.UrlTest or EConfigType.Shunt)
             return false;
 
         var network = server.Network?.Trim().ToLowerInvariant();

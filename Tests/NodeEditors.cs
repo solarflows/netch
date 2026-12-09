@@ -44,7 +44,7 @@ public class NodeEditors
         {
             "HTTP", "SOCKS", "Shadowsocks", "ShadowsocksR", "VLESS", "Hysteria2",
             "Trojan", "VMess", "WireGuard", "TUIC", "AnyTLS", "Naive", "MASQUE", "ShadowTLS", "SSH",
-            "TrustTunnel", "Mieru", "ShadowQUIC", "AmneziaWG", "ExternalCli", "UrlTest"
+            "TrustTunnel", "Mieru", "ShadowQUIC", "AmneziaWG", "ExternalCli", "UrlTest", "Shunt"
         }, protocols.Select(util => util.TypeName).ToArray());
 
         foreach (var util in protocols)

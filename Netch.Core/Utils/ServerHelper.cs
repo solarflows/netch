@@ -37,6 +37,7 @@ public static class ServerHelper
         nameof(EConfigType.ShadowsocksR) => "ShadowsocksR (SSR)",
         nameof(EConfigType.ExternalCli) => i18N.Translate("External CLI"),
         nameof(EConfigType.UrlTest) => "URLTest",
+        nameof(EConfigType.Shunt) => i18N.Translate("Shunt"),
         _ => util.FullName
     };
 

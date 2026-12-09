@@ -92,7 +92,7 @@ public abstract class Server : ICloneable
     public bool SupportsTcpPreScreen()
     {
         if (ConfigType is EConfigType.Hysteria2 or EConfigType.TUIC or EConfigType.WireGuard or EConfigType.MASQUE
-            or EConfigType.ShadowQUIC or EConfigType.AmneziaWG or EConfigType.ExternalCli or EConfigType.UrlTest)
+            or EConfigType.ShadowQUIC or EConfigType.AmneziaWG or EConfigType.ExternalCli or EConfigType.UrlTest or EConfigType.Shunt)
             return false;
 
         if (ConfigType == EConfigType.Naive && ProtoExtra.NaiveQuic == true)
@@ -123,7 +123,7 @@ public abstract class Server : ICloneable
 
     public async Task<int> PingAsync(CancellationToken ct)
     {
-        if (ConfigType is EConfigType.ExternalCli or EConfigType.UrlTest)
+        if (ConfigType is EConfigType.ExternalCli or EConfigType.UrlTest or EConfigType.Shunt)
             return Delay = DelayStatus.Untested;
 
         try

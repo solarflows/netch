@@ -1157,5 +1157,10 @@
   "VMess and VLESS on Xray, excluding XHTTP": "ينطبق على عقد VMess وVLESS في Xray، باستثناء XHTTP",
   "Connect the last used scene": "الاتصال بآخر مشهد مستخدم",
   "The node changed. Reopen the editor and try again.": "تغيّرت العقدة. أعد فتح المحرر وحاول مجددًا.",
-  "Disable legacy V2Ray Mux for XHTTP.": "عطّل V2Ray Mux القديم مع XHTTP."
+  "Disable legacy V2Ray Mux for XHTTP.": "عطّل V2Ray Mux القديم مع XHTTP.",
+  "Shunt": "توجيه",
+  "Shunt nodes cannot be shared as links.": "لا يمكن مشاركة عقد التوجيه كروابط.",
+  "Shunt nodes cannot be imported from share links.": "لا يمكن استيراد عقد التوجيه من روابط المشاركة.",
+  "Select a default outbound for the shunt node.": "حدد مخرجًا افتراضيًا لعقدة التوجيه.",
+  "Select an outbound for each enabled shunt rule.": "حدد مخرجًا لكل قاعدة توجيه مفعّلة."
 }

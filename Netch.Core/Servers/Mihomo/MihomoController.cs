@@ -46,42 +46,13 @@ public sealed class MihomoController : Guard, IServerController
             if (candidates.Count == 0)
                 throw new MessageException(i18N.Translate("URLTest has no eligible candidate nodes selected."));
 
-            var resolvedByHost = new Dictionary<string, IPAddress?>(StringComparer.OrdinalIgnoreCase);
-            var uniqueHosts = candidates
-                .Select(c => c.Address?.Trim() ?? string.Empty)
-                .Where(h => h.Length > 0)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToArray();
-
-            using (var sem = new SemaphoreSlim(8))
-            {
-                var tasks = uniqueHosts.Select(async host =>
-                {
-                    await sem.WaitAsync();
-                    try
-                    {
-                        var ip = (dnsServer != null
-                                ? await DnsUtils.LookupAsync(host, dns: dnsServer, useCache: false)
-                                : null)
-                            ?? await DnsUtils.LookupAsync(host);
-                        lock (resolvedByHost)
-                            resolvedByHost[host] = ip;
-                    }
-                    finally
-                    {
-                        sem.Release();
-                    }
-                });
-                await Task.WhenAll(tasks);
-            }
-
+            var resolvedById = await ResolveUpstreamsAsync(candidates, dnsServer);
             var entries = new List<(string Tag, Server Server, string Upstream)>(candidates.Count);
             for (var i = 0; i < candidates.Count; i++)
             {
                 var candidate = candidates[i];
-                var host = candidate.Address?.Trim() ?? string.Empty;
-                if (host.Length > 0 && resolvedByHost.TryGetValue(host, out var ip) && ip != null)
-                    entries.Add(($"ut-{i}", candidate, ip.ToString()));
+                if (resolvedById.TryGetValue(candidate.Id, out var ip))
+                    entries.Add(($"ut-{i}", candidate, ip));
             }
 
             if (entries.Count == 0)
@@ -89,6 +60,46 @@ public sealed class MihomoController : Guard, IServerController
 
             config = MihomoConfig.BuildUrlTest(urlTest, entries, address, port);
             remoteHost = entries[0].Upstream;
+        }
+        else if (server is ShuntServer shunt)
+        {
+            var eligibleTargets = ShuntUtil.GetEligibleTargets(Global.Settings.Server);
+            var referencedNodes = new List<Server>();
+            var seenNodeIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            void CollectTarget(string? key)
+            {
+                var target = ShuntUtil.ResolveTarget(key, eligibleTargets);
+                if (target == null)
+                    return;
+
+                if (target is UrlTestServer nestedUt)
+                {
+                    foreach (var candidate in UrlTestUtil.ResolveCandidates(nestedUt, Global.Settings.Server))
+                    {
+                        if (seenNodeIds.Add(candidate.Id))
+                            referencedNodes.Add(candidate);
+                    }
+                    return;
+                }
+
+                if (seenNodeIds.Add(target.Id))
+                    referencedNodes.Add(target);
+            }
+
+            CollectTarget(shunt.DefaultOutbound);
+            foreach (var rule in shunt.Rules.Where(r => r != null && r.Enabled))
+                CollectTarget(rule.Outbound);
+
+            var resolvedById = referencedNodes.Count > 0
+                ? await ResolveUpstreamsAsync(referencedNodes, dnsServer)
+                : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            if (referencedNodes.Count > 0 && resolvedById.Count == 0)
+                throw new MessageException(i18N.Translate("Lookup Server hostname failed"));
+
+            config = MihomoConfig.BuildShunt(shunt, Global.Settings.Server, resolvedById, address, port);
+            remoteHost = resolvedById.Values.FirstOrDefault() ?? "127.0.0.1";
         }
         else
         {
@@ -181,5 +192,49 @@ public sealed class MihomoController : Guard, IServerController
         await stream.ReadExactlyAsync(reply, timeout.Token);
         if (reply[0] != 5 || reply[1] != 0)
             throw new MessageException(i18N.Translate("The local SOCKS5 handshake failed."));
+    }
+
+    private static async Task<Dictionary<string, string>> ResolveUpstreamsAsync(
+        IReadOnlyList<Server> servers,
+        string? dnsServer)
+    {
+        var resolvedByHost = new Dictionary<string, IPAddress?>(StringComparer.OrdinalIgnoreCase);
+        var uniqueHosts = servers
+            .Select(c => c.Address?.Trim() ?? string.Empty)
+            .Where(h => h.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        using (var sem = new SemaphoreSlim(8))
+        {
+            var tasks = uniqueHosts.Select(async host =>
+            {
+                await sem.WaitAsync();
+                try
+                {
+                    var ip = (dnsServer != null
+                            ? await DnsUtils.LookupAsync(host, dns: dnsServer, useCache: false)
+                            : null)
+                        ?? await DnsUtils.LookupAsync(host);
+                    lock (resolvedByHost)
+                        resolvedByHost[host] = ip;
+                }
+                finally
+                {
+                    sem.Release();
+                }
+            });
+            await Task.WhenAll(tasks);
+        }
+
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var server in servers)
+        {
+            var host = server.Address?.Trim() ?? string.Empty;
+            if (host.Length > 0 && resolvedByHost.TryGetValue(host, out var ip) && ip != null)
+                result[server.Id] = ip.ToString();
+        }
+
+        return result;
     }
 }

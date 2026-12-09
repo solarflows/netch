@@ -319,6 +319,34 @@ public static class ServerValidator
             !IsValidSinglePortRange(server.ProtoExtra.MieruPortRange, out _, out _))
             return "Mieru port range must be a single start-end range.";
 
+        if (server.ConfigType == EConfigType.Shunt)
+        {
+            if (server is not ShuntServer shunt)
+                return "Check the required protocol fields.";
+            if (string.IsNullOrWhiteSpace(shunt.DefaultOutbound))
+                return "Select a default outbound for the shunt node.";
+
+            foreach (var rule in shunt.Rules)
+            {
+                if (rule == null || !rule.Enabled)
+                    continue;
+                if (string.IsNullOrWhiteSpace(rule.Outbound))
+                    return "Select an outbound for each enabled shunt rule.";
+
+                foreach (var line in (rule.Domains ?? string.Empty).Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+                {
+                    if (!ShuntUtil.TryParseDomainLine(line, out _, out var domainError) && domainError != null)
+                        return domainError;
+                }
+                foreach (var line in (rule.Ips ?? string.Empty).Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+                {
+                    if (!ShuntUtil.TryParseIpLine(line, out _, out var ipError) && ipError != null)
+                        return ipError;
+                }
+            }
+            return null;
+        }
+
         if (server.ConfigType == EConfigType.UrlTest)
         {
             if (server is not UrlTestServer urlTest)
@@ -572,7 +600,7 @@ public static class ServerValidator
                 break;
         }
 
-        if (server.ConfigType is not (EConfigType.WireGuard or EConfigType.AmneziaWG or EConfigType.ShadowsocksR or EConfigType.SOCKS or EConfigType.SSH or EConfigType.Mieru or EConfigType.ShadowQUIC or EConfigType.ExternalCli or EConfigType.UrlTest))
+        if (server.ConfigType is not (EConfigType.WireGuard or EConfigType.AmneziaWG or EConfigType.ShadowsocksR or EConfigType.SOCKS or EConfigType.SSH or EConfigType.Mieru or EConfigType.ShadowQUIC or EConfigType.ExternalCli or EConfigType.UrlTest or EConfigType.Shunt))
         {
             if (!IsValidPemChain(server.Cert))
                 return "Invalid PEM certificate.";

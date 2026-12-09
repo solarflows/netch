@@ -15,6 +15,8 @@ public static class ShareLink
             throw new NotSupportedException(i18N.Translate("External CLI nodes cannot be shared as links."));
         if (server.ConfigType == EConfigType.UrlTest)
             throw new NotSupportedException(i18N.Translate("URLTest nodes cannot be shared as links."));
+        if (server.ConfigType == EConfigType.Shunt)
+            throw new NotSupportedException(i18N.Translate("Shunt nodes cannot be shared as links."));
 
         if (!string.IsNullOrWhiteSpace(server.Cert) && server is not ShadowsocksServer)
             return GetNetchLink(server);
@@ -146,6 +148,8 @@ public static class ShareLink
             throw new FormatException(i18N.Translate("External CLI nodes cannot be imported from share links."));
         if (server is UrlTestServer)
             throw new FormatException(i18N.Translate("URLTest nodes cannot be imported from share links."));
+        if (server is ShuntServer)
+            throw new FormatException(i18N.Translate("Shunt nodes cannot be imported from share links."));
         if (server == null || server.Address.IsNullOrWhiteSpace() || server.Port is < 1 or > ushort.MaxValue)
             throw new FormatException("The Netch link must contain an address and a valid port.");
         server.ProtoExtra.CustomCoreId = null;
@@ -158,6 +162,8 @@ public static class ShareLink
             throw new NotSupportedException(i18N.Translate("External CLI nodes cannot be shared as links."));
         if (s.ConfigType == EConfigType.UrlTest)
             throw new NotSupportedException(i18N.Translate("URLTest nodes cannot be shared as links."));
+        if (s.ConfigType == EConfigType.Shunt)
+            throw new NotSupportedException(i18N.Translate("Shunt nodes cannot be shared as links."));
 
         var clone = (Server)s.Clone();
         clone.ProtoExtra = clone.ProtoExtra with { CustomCoreId = null };

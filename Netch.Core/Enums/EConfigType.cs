@@ -24,4 +24,5 @@ public enum EConfigType
     AmneziaWG,
     ExternalCli,
     UrlTest,
+    Shunt,
 }

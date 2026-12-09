@@ -108,6 +108,13 @@ public static class ServerEditorHelper
                 server.Port = 1;
                 server.IsSub = false;
                 break;
+            case EConfigType.Shunt:
+                server.Address = "127.0.0.1";
+                server.Port = 1;
+                server.IsSub = false;
+                if (server is ShuntServer defaultShunt && string.IsNullOrWhiteSpace(defaultShunt.DefaultOutbound))
+                    defaultShunt.DefaultOutbound = ShuntServer.DirectOutbound;
+                break;
         }
 
         return server;
@@ -301,13 +308,35 @@ public static class ServerEditorHelper
                         .ToList();
                 }
                 break;
+
+            case EConfigType.Shunt:
+                ClearTlsFields(server);
+                server.Address = "127.0.0.1";
+                server.Port = 1;
+                extra.CustomCoreId = null;
+                if (server is ShuntServer shunt)
+                {
+                    shunt.DefaultOutbound = shunt.DefaultOutbound?.Trim() ?? string.Empty;
+                    shunt.Rules = (shunt.Rules ?? new List<ShuntRule>())
+                        .Where(r => r != null)
+                        .Select(r =>
+                        {
+                            r.Name = r.Name?.Trim() ?? string.Empty;
+                            r.Outbound = r.Outbound?.Trim() ?? string.Empty;
+                            r.Domains = r.Domains?.Trim() ?? string.Empty;
+                            r.Ips = r.Ips?.Trim() ?? string.Empty;
+                            return r;
+                        })
+                        .ToList();
+                }
+                break;
         }
 
         if (protocol is EConfigType.VLESS or EConfigType.VMess or EConfigType.Trojan &&
             server.GetNetwork() != nameof(ETransport.xhttp))
             server.Extra = string.Empty;
 
-        if (protocol is not (EConfigType.WireGuard or EConfigType.AmneziaWG or EConfigType.ShadowsocksR or EConfigType.SOCKS or EConfigType.Shadowsocks or EConfigType.SSH or EConfigType.Mieru or EConfigType.ShadowQUIC or EConfigType.ExternalCli or EConfigType.UrlTest) &&
+        if (protocol is not (EConfigType.WireGuard or EConfigType.AmneziaWG or EConfigType.ShadowsocksR or EConfigType.SOCKS or EConfigType.Shadowsocks or EConfigType.SSH or EConfigType.Mieru or EConfigType.ShadowQUIC or EConfigType.ExternalCli or EConfigType.UrlTest or EConfigType.Shunt) &&
             server.StreamSecurity != Constants.StreamSecurity)
         {
             server.Cert = string.Empty;

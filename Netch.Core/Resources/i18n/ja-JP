@@ -912,5 +912,10 @@
     "VMess and VLESS on Xray, excluding XHTTP": "Xray の VMess と VLESS に適用（XHTTP を除く）",
     "Connect the last used scene": "最後に使用したシーンに自動接続",
     "The node changed. Reopen the editor and try again.": "ノードが変更されました。エディターを開き直してください。",
-    "Disable legacy V2Ray Mux for XHTTP.": "XHTTP では旧式の V2Ray Mux を無効にしてください。"
+    "Disable legacy V2Ray Mux for XHTTP.": "XHTTP では旧式の V2Ray Mux を無効にしてください。",
+    "Shunt": "振り分け",
+    "Shunt nodes cannot be shared as links.": "振り分けノードは共有リンクとしてエクスポートできません。",
+    "Shunt nodes cannot be imported from share links.": "振り分けノードは共有リンクからインポートできません。",
+    "Select a default outbound for the shunt node.": "振り分けノードの既定のアウトバウンドを選択してください。",
+    "Select an outbound for each enabled shunt rule.": "有効な各振り分けルールのアウトバウンドを選択してください。"
 }

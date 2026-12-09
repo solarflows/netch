@@ -1157,5 +1157,10 @@
   "VMess and VLESS on Xray, excluding XHTTP": "Для узлов VMess и VLESS в Xray, кроме XHTTP",
   "Connect the last used scene": "Подключать последний использованный сценарий",
   "The node changed. Reopen the editor and try again.": "Узел изменился. Откройте редактор снова.",
-  "Disable legacy V2Ray Mux for XHTTP.": "Отключите устаревший V2Ray Mux для XHTTP."
+  "Disable legacy V2Ray Mux for XHTTP.": "Отключите устаревший V2Ray Mux для XHTTP.",
+  "Shunt": "Маршрутизация",
+  "Shunt nodes cannot be shared as links.": "Узлы маршрутизации нельзя экспортировать как ссылки.",
+  "Shunt nodes cannot be imported from share links.": "Узлы маршрутизации нельзя импортировать из ссылок.",
+  "Select a default outbound for the shunt node.": "Выберите исход по умолчанию для узла маршрутизации.",
+  "Select an outbound for each enabled shunt rule.": "Выберите исход для каждого включённого правила маршрутизации."
 }

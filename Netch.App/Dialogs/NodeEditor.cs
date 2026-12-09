@@ -265,7 +265,7 @@ internal static class NodeEditor
             protocol == EConfigType.ExternalCli ? T("Local SOCKS5 port", "本地 SOCKS5 端口") : T("Port", "端口"),
             server.Port == 0 ? (protocol == EConfigType.ExternalCli ? "1080" : "") : server.Port.ToString());
         fields.Children.Add(name);
-        if (protocol is not (EConfigType.ExternalCli or EConfigType.UrlTest))
+        if (protocol is not (EConfigType.ExternalCli or EConfigType.UrlTest or EConfigType.Shunt))
             fields.Children.Add(TwoColumns(address, port, new GridLength(2, GridUnitType.Star), 10));
 
         static void Show(UIElement element, bool visible) =>
@@ -430,7 +430,7 @@ internal static class NodeEditor
             var passBox = Secret(secretLabel, server.Password, s => server.Password = s, addToFields: false);
             fields.Children.Add(TwoColumns(userBox, passBox, new GridLength(1, GridUnitType.Star), 10));
         }
-        else if (protocol is not (EConfigType.ExternalCli or EConfigType.UrlTest))
+        else if (protocol is not (EConfigType.ExternalCli or EConfigType.UrlTest or EConfigType.Shunt))
         {
             Secret(secretLabel, server.Password, s => server.Password = s);
         }
@@ -885,6 +885,227 @@ internal static class NodeEditor
                     });
                 }
                 break;
+            case EConfigType.Shunt:
+                if (server is ShuntServer shunt)
+                {
+                    var targets = ShuntUtil.GetEligibleTargets(Global.Settings.Server);
+                    var outboundChoices = new List<(string Key, string Label)>
+                    {
+                        (ShuntServer.DirectOutbound, T("Direct", "直连")),
+                        (ShuntServer.RejectOutbound, T("Reject", "拦截"))
+                    };
+                    foreach (var target in targets)
+                    {
+                        var prefix = target is UrlTestServer ? "URLTest" : ServerHelper.GetDisplayName(target.ConfigType);
+                        outboundChoices.Add((target.Id, $"{Format.NodeName(target)} [{prefix}]"));
+                    }
+
+                    int FindOutboundIndex(string? key)
+                    {
+                        if (string.IsNullOrWhiteSpace(key))
+                            return 0;
+                        var trimmed = key.Trim();
+                        var idx = outboundChoices.FindIndex(c => string.Equals(c.Key, trimmed, StringComparison.OrdinalIgnoreCase));
+                        if (idx >= 0)
+                            return idx;
+                        var resolved = ShuntUtil.ResolveTarget(trimmed, targets);
+                        return resolved != null
+                            ? outboundChoices.FindIndex(c => string.Equals(c.Key, resolved.Id, StringComparison.OrdinalIgnoreCase))
+                            : 0;
+                    }
+
+                    var defaultOutboundBox = new ComboBox
+                    {
+                        Header = T("Default outbound", "默认兜底出口"),
+                        HorizontalAlignment = HorizontalAlignment.Stretch
+                    };
+                    foreach (var choice in outboundChoices)
+                        defaultOutboundBox.Items.Add(choice.Label);
+                    defaultOutboundBox.SelectedIndex = Math.Max(0, FindOutboundIndex(shunt.DefaultOutbound));
+                    fields.Children.Add(defaultOutboundBox);
+
+                    Toggle(T("Bypass LAN suffixes and reserved IPs", "直连局域网后缀与保留 IP"),
+                        shunt.BypassLanAndReserved, b => shunt.BypassLanAndReserved = b ?? true);
+                    Toggle(T("Enable domain sniffing (Sniffer)", "启用域名嗅探 (Sniffer)"),
+                        shunt.EnableSniffer, b => shunt.EnableSniffer = b ?? true);
+
+                    var ruleEditors = new List<(ShuntRule Rule, CheckBox EnabledBox, TextBox NameBox, ComboBox OutboundBox, TextBox DomainsBox, TextBox IpsBox)>();
+                    var rulesContainer = new StackPanel { Spacing = 8 };
+
+                    void RebuildRulesUi()
+                    {
+                        rulesContainer.Children.Clear();
+                        for (var i = 0; i < ruleEditors.Count; i++)
+                        {
+                            var item = ruleEditors[i];
+                            var index = i;
+
+                            var card = new Border
+                            {
+                                BorderBrush = Resource<Microsoft.UI.Xaml.Media.Brush>("CardStrokeColorDefaultBrush"),
+                                BorderThickness = new Thickness(1),
+                                CornerRadius = new CornerRadius(6),
+                                Padding = new Thickness(10, 8, 10, 8)
+                            };
+
+                            var moveUpBtn = Button("↑", () =>
+                            {
+                                if (index <= 0) return;
+                                (ruleEditors[index - 1], ruleEditors[index]) = (ruleEditors[index], ruleEditors[index - 1]);
+                                RebuildRulesUi();
+                            });
+                            moveUpBtn.IsEnabled = index > 0;
+                            var moveDownBtn = Button("↓", () =>
+                            {
+                                if (index >= ruleEditors.Count - 1) return;
+                                (ruleEditors[index], ruleEditors[index + 1]) = (ruleEditors[index + 1], ruleEditors[index]);
+                                RebuildRulesUi();
+                            });
+                            moveDownBtn.IsEnabled = index < ruleEditors.Count - 1;
+                            var removeBtn = Button(T("Delete", "删除"), () =>
+                            {
+                                ruleEditors.RemoveAt(index);
+                                RebuildRulesUi();
+                            });
+
+                            var headerRow = new Grid { ColumnSpacing = 8 };
+                            headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                            headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                            headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                            Grid.SetColumn(item.EnabledBox, 0);
+                            Grid.SetColumn(item.NameBox, 1);
+                            var actionRow = Row(moveUpBtn, moveDownBtn, removeBtn);
+                            actionRow.Spacing = 4;
+                            Grid.SetColumn(actionRow, 2);
+                            headerRow.Children.Add(item.EnabledBox);
+                            headerRow.Children.Add(item.NameBox);
+                            headerRow.Children.Add(actionRow);
+
+                            card.Child = new StackPanel
+                            {
+                                Spacing = 6,
+                                Children =
+                                {
+                                    headerRow,
+                                    item.OutboundBox,
+                                    item.DomainsBox,
+                                    item.IpsBox
+                                }
+                            };
+                            rulesContainer.Children.Add(card);
+                        }
+                    }
+
+                    void AddRuleRow(ShuntRule sourceRule)
+                    {
+                        var ruleCopy = new ShuntRule
+                        {
+                            Id = string.IsNullOrWhiteSpace(sourceRule.Id) ? Guid.NewGuid().ToString("N") : sourceRule.Id,
+                            Name = sourceRule.Name ?? string.Empty,
+                            Enabled = sourceRule.Enabled,
+                            Outbound = sourceRule.Outbound ?? ShuntServer.DirectOutbound,
+                            Domains = sourceRule.Domains ?? string.Empty,
+                            Ips = sourceRule.Ips ?? string.Empty
+                        };
+
+                        var enabledBox = new CheckBox
+                        {
+                            IsChecked = ruleCopy.Enabled,
+                            MinWidth = 0,
+                            VerticalAlignment = VerticalAlignment.Center
+                        };
+                        var nameBox = new TextBox
+                        {
+                            PlaceholderText = T("Rule group name (e.g. AI / Media)", "规则组名称（如 AI / 流媒体）"),
+                            Text = ruleCopy.Name,
+                            HorizontalAlignment = HorizontalAlignment.Stretch
+                        };
+                        var outboundBox = new ComboBox
+                        {
+                            Header = T("Target outbound", "目标出口"),
+                            HorizontalAlignment = HorizontalAlignment.Stretch
+                        };
+                        foreach (var choice in outboundChoices)
+                            outboundBox.Items.Add(choice.Label);
+                        outboundBox.SelectedIndex = Math.Max(0, FindOutboundIndex(ruleCopy.Outbound));
+
+                        var domainsBox = new TextBox
+                        {
+                            Header = T("Domains (one per line)", "域名规则（每行一条）"),
+                            PlaceholderText = "example.com / full:a.com / keyword:ai / geosite:openai",
+                            Text = ruleCopy.Domains,
+                            AcceptsReturn = true,
+                            TextWrapping = TextWrapping.Wrap,
+                            MaxHeight = 110
+                        };
+                        var ipsBox = new TextBox
+                        {
+                            Header = T("IPs / CIDRs (one per line)", "IP / CIDR 规则（每行一条）"),
+                            PlaceholderText = "1.1.1.1 / 192.168.0.0/16 / geoip:cn",
+                            Text = ruleCopy.Ips,
+                            AcceptsReturn = true,
+                            TextWrapping = TextWrapping.Wrap,
+                            MaxHeight = 90
+                        };
+
+                        ruleEditors.Add((ruleCopy, enabledBox, nameBox, outboundBox, domainsBox, ipsBox));
+                    }
+
+                    foreach (var r in shunt.Rules)
+                        AddRuleRow(r);
+                    RebuildRulesUi();
+
+                    var addRuleBtn = Button(T("Add rule", "添加规则组"), () =>
+                    {
+                        AddRuleRow(new ShuntRule { Name = T("Custom rule", "自定义规则"), Outbound = ShuntServer.DirectOutbound });
+                        RebuildRulesUi();
+                    });
+                    var addAiPresetBtn = Button(T("+ AI preset", "+ AI 预设"), () =>
+                    {
+                        var fallback = defaultOutboundBox.SelectedIndex >= 0 && defaultOutboundBox.SelectedIndex < outboundChoices.Count
+                            ? outboundChoices[defaultOutboundBox.SelectedIndex].Key
+                            : ShuntServer.DirectOutbound;
+                        AddRuleRow(ShuntUtil.CreateAiPresetRule(fallback));
+                        RebuildRulesUi();
+                    });
+                    var addCnPresetBtn = Button(T("+ CN direct", "+ 国内直连"), () =>
+                    {
+                        AddRuleRow(ShuntUtil.CreateChinaDirectPresetRule());
+                        RebuildRulesUi();
+                    });
+                    var presetRow = Row(addRuleBtn, addAiPresetBtn, addCnPresetBtn);
+                    presetRow.Spacing = 6;
+                    fields.Children.Add(presetRow);
+
+                    var rulesScroll = new ScrollViewer
+                    {
+                        MaxHeight = 280,
+                        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                        Content = rulesContainer
+                    };
+                    fields.Children.Add(rulesScroll);
+
+                    apply.Add(() =>
+                    {
+                        shunt.DefaultOutbound = defaultOutboundBox.SelectedIndex >= 0 && defaultOutboundBox.SelectedIndex < outboundChoices.Count
+                            ? outboundChoices[defaultOutboundBox.SelectedIndex].Key
+                            : ShuntServer.DirectOutbound;
+
+                        shunt.Rules = ruleEditors.Select(item => new ShuntRule
+                        {
+                            Id = item.Rule.Id,
+                            Enabled = item.EnabledBox.IsChecked == true,
+                            Name = item.NameBox.Text.Trim(),
+                            Outbound = item.OutboundBox.SelectedIndex >= 0 && item.OutboundBox.SelectedIndex < outboundChoices.Count
+                                ? outboundChoices[item.OutboundBox.SelectedIndex].Key
+                                : ShuntServer.DirectOutbound,
+                            Domains = item.DomainsBox.Text.Trim(),
+                            Ips = item.IpsBox.Text.Trim()
+                        }).ToList();
+                        return null;
+                    });
+                }
+                break;
         }
 
         ComboBox? transportBox = null;
@@ -916,7 +1137,7 @@ internal static class NodeEditor
             RefreshTransport();
         }
 
-        if (protocol is not (EConfigType.WireGuard or EConfigType.AmneziaWG or EConfigType.ShadowsocksR or EConfigType.SOCKS or EConfigType.Shadowsocks or EConfigType.SSH or EConfigType.Mieru or EConfigType.ShadowQUIC or EConfigType.ExternalCli or EConfigType.UrlTest))
+        if (protocol is not (EConfigType.WireGuard or EConfigType.AmneziaWG or EConfigType.ShadowsocksR or EConfigType.SOCKS or EConfigType.Shadowsocks or EConfigType.SSH or EConfigType.Mieru or EConfigType.ShadowQUIC or EConfigType.ExternalCli or EConfigType.UrlTest or EConfigType.Shunt))
         {
             var initialSecurity = server.StreamSecurity == Constants.StreamSecurityReality
                 ? Constants.StreamSecurityReality
@@ -1041,7 +1262,7 @@ internal static class NodeEditor
 
         ComboBox? coreBox = null;
         List<(string Id, string Label)>? coreOptions = null;
-        if (protocol is not (EConfigType.ExternalCli or EConfigType.UrlTest))
+        if (protocol is not (EConfigType.ExternalCli or EConfigType.UrlTest or EConfigType.Shunt))
         {
             var protocolCores = CustomCoreHelper.GetForProtocol(protocol);
             if (protocolCores.Count > 0 || !string.IsNullOrWhiteSpace(extra.CustomCoreId))
@@ -1106,7 +1327,7 @@ internal static class NodeEditor
                     return T("Enter a port between 1 and 65535.", "请输入 1 至 65535 之间的端口。");
                 server.Address = "127.0.0.1";
             }
-            else if (protocol == EConfigType.UrlTest)
+            else if (protocol is EConfigType.UrlTest or EConfigType.Shunt)
             {
                 server.Address = "127.0.0.1";
                 number = 1;

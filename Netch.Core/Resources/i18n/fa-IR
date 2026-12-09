@@ -912,5 +912,10 @@
     "VMess and VLESS on Xray, excluding XHTTP": "برای گره‌های VMess و VLESS در Xray، به‌جز XHTTP",
     "Connect the last used scene": "اتصال به آخرین سناریوی استفاده‌شده",
     "The node changed. Reopen the editor and try again.": "گره تغییر کرده است. ویرایشگر را دوباره باز کنید.",
-    "Disable legacy V2Ray Mux for XHTTP.": "Mux قدیمی V2Ray را برای XHTTP غیرفعال کنید."
+    "Disable legacy V2Ray Mux for XHTTP.": "Mux قدیمی V2Ray را برای XHTTP غیرفعال کنید.",
+    "Shunt": "مسیریابی",
+    "Shunt nodes cannot be shared as links.": "گره‌های مسیریابی را نمی‌توان به عنوان لینک به اشتراک گذاشت.",
+    "Shunt nodes cannot be imported from share links.": "گره‌های مسیریابی را نمی‌توان از لینک‌های اشتراک وارد کرد.",
+    "Select a default outbound for the shunt node.": "یک خروجی پیش‌فرض برای گره مسیریابی انتخاب کنید.",
+    "Select an outbound for each enabled shunt rule.": "برای هر قانون مسیریابی فعال یک خروجی انتخاب کنید."
 }
