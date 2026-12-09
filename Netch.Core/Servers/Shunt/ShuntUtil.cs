@@ -24,7 +24,7 @@ public readonly record struct ShuntRuleEntry(ShuntRuleEntryKind Kind, string Val
 
 public sealed class ShuntUtil : ServerUtilBase, IServerUtil
 {
-    private static readonly Regex GeoNameRegex = new(@"^[A-Za-z0-9._-]+$", RegexOptions.Compiled);
+    private static readonly Regex GeoNameRegex = new(@"^[A-Za-z0-9._@!-]+$", RegexOptions.Compiled);
 
     public ushort Priority { get; } = 17;
 

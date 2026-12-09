@@ -130,7 +130,8 @@ internal static class MihomoConfig
         string EnsureRuleProvider(ShuntRuleEntryKind kind, string name)
         {
             var isGeoSite = kind == ShuntRuleEntryKind.GeoSite;
-            var providerKey = $"{(isGeoSite ? "geosite" : "geoip")}-{name}";
+            var safeName = System.Text.RegularExpressions.Regex.Replace(name, @"[^A-Za-z0-9._-]", "_");
+            var providerKey = $"{(isGeoSite ? "geosite" : "geoip")}-{safeName}";
             if (!ruleProviders.ContainsKey(providerKey))
             {
                 var folder = isGeoSite ? "geosite" : "geoip";
@@ -139,7 +140,7 @@ internal static class MihomoConfig
                     ["type"] = "http",
                     ["behavior"] = isGeoSite ? "domain" : "ipcidr",
                     ["format"] = "mrs",
-                    ["url"] = $"https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/{folder}/{name}.mrs",
+                    ["url"] = $"https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/{folder}/{Uri.EscapeDataString(name)}.mrs",
                     ["path"] = $"./rules/{providerKey}.mrs",
                     ["interval"] = 86400
                 };
