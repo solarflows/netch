@@ -188,7 +188,22 @@ public partial class App : Application
         }
 
         Tray.Current.Close();
+        MainWindow?.Close();
         Current.Exit();
+
+        // Fallback in case WinUI message loop lingers with background threads during an update restart.
+        var exitGuard = new Thread(() =>
+        {
+            Thread.Sleep(1500);
+            try { Program.SingleInstance.Dispose(); } catch { }
+            try { Log.CloseAndFlush(); } catch { }
+            Environment.Exit(0);
+        })
+        {
+            IsBackground = true,
+            Name = "ExitGuard"
+        };
+        exitGuard.Start();
     }
 
     private static void OnInstanceMessage(int command)

@@ -41,6 +41,8 @@ internal static class AppUpdate
             if (App.IsExiting)
                 throw new InvalidOperationException(i18N.Translate("Netch is closing. Restart Netch to update."));
             transfer.BeginInstall();
+            // Stop active proxy cores and drivers before launching the updater so its exit wait never times out.
+            await Session.Current.ShutdownAsync();
             Downloads.ReportProgress(transfer, new TransferProgress(TransferStage.LaunchingUpdater));
             var powershell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
             var info = new ProcessStartInfo(powershell) { UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden };
