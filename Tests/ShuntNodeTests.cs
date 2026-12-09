@@ -107,9 +107,9 @@ public class ShuntNodeTests
     [TestMethod]
     public void MihomoConfigBuildShuntSupportsNestedUrlTestAndLanBypass()
     {
-        var node1 = new ShadowsocksServer { Id = "n1", Remarks = "US-1", Hostname = "us1.example.com", Port = 8388, Password = "pw", EncryptMethod = "aes-256-gcm" };
-        var node2 = new ShadowsocksServer { Id = "n2", Remarks = "US-2", Hostname = "us2.example.com", Port = 8388, Password = "pw", EncryptMethod = "aes-256-gcm" };
-        var node3 = new ShadowsocksServer { Id = "n3", Remarks = "JP-1", Hostname = "jp1.example.com", Port = 8388, Password = "pw", EncryptMethod = "aes-256-gcm" };
+        var node1 = new ShadowsocksServer { Id = "n1", Remarks = "US-1", Address = "us1.example.com", Port = 8388, Password = "pw", ProtoExtra = { SsMethod = "aes-256-gcm" } };
+        var node2 = new ShadowsocksServer { Id = "n2", Remarks = "US-2", Address = "us2.example.com", Port = 8388, Password = "pw", ProtoExtra = { SsMethod = "aes-256-gcm" } };
+        var node3 = new ShadowsocksServer { Id = "n3", Remarks = "JP-1", Address = "jp1.example.com", Port = 8388, Password = "pw", ProtoExtra = { SsMethod = "aes-256-gcm" } };
 
         var ut = new UrlTestServer
         {
