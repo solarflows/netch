@@ -1055,25 +1055,69 @@ internal static class NodeEditor
                         AddRuleRow(r);
                     RebuildRulesUi();
 
+                    string ResolveDefaultProxyOutbound()
+                    {
+                        var current = defaultOutboundBox.SelectedIndex >= 0 && defaultOutboundBox.SelectedIndex < outboundChoices.Count
+                            ? outboundChoices[defaultOutboundBox.SelectedIndex].Key
+                            : ShuntServer.DirectOutbound;
+                        if (!ShuntUtil.IsBuiltInAction(current))
+                            return current;
+
+                        return targets.FirstOrDefault()?.Id ?? current;
+                    }
+
+                    void AppendPresetRule(ShuntRule preset)
+                    {
+                        AddRuleRow(preset);
+                        RebuildRulesUi();
+                    }
+
                     var addRuleBtn = Button(T("Add rule", "添加规则组"), () =>
                     {
                         AddRuleRow(new ShuntRule { Name = T("Custom rule", "自定义规则"), Outbound = ShuntServer.DirectOutbound });
                         RebuildRulesUi();
                     });
-                    var addAiPresetBtn = Button(T("+ AI preset", "+ AI 预设"), () =>
+
+                    var presetFlyout = new MenuFlyout();
+                    void AddPresetMenuItem(string label, Func<ShuntRule> factory)
                     {
-                        var fallback = defaultOutboundBox.SelectedIndex >= 0 && defaultOutboundBox.SelectedIndex < outboundChoices.Count
-                            ? outboundChoices[defaultOutboundBox.SelectedIndex].Key
-                            : ShuntServer.DirectOutbound;
-                        AddRuleRow(ShuntUtil.CreateAiPresetRule(fallback));
+                        var item = new MenuFlyoutItem { Text = label };
+                        item.Click += (_, _) => AppendPresetRule(factory());
+                        presetFlyout.Items.Add(item);
+                    }
+                    AddPresetMenuItem(T("AIGC / AI", "AIGC / AI"), () => ShuntUtil.CreateAiPresetRule(ResolveDefaultProxyOutbound()));
+                    AddPresetMenuItem(T("Streaming (Netflix / Disney / YouTube)", "流媒体 (Netflix / Disney / YouTube)"), () => ShuntUtil.CreateStreamingPresetRule(ResolveDefaultProxyOutbound()));
+                    AddPresetMenuItem(T("Proxy backbone (geolocation-!cn)", "境外代理主干 (geolocation-!cn)"), () => ShuntUtil.CreateProxyBackbonePresetRule(ResolveDefaultProxyOutbound()));
+                    AddPresetMenuItem(T("Direct (CN)", "国内直连 (cn)"), ShuntUtil.CreateChinaDirectPresetRule);
+                    AddPresetMenuItem(T("DirectGame (Steam CDN)", "游戏直连 (Steam CDN)"), ShuntUtil.CreateDirectGamePresetRule);
+                    AddPresetMenuItem(T("ProxyGame (Steam / Blizzard)", "游戏代理 (Steam / 暴雪)"), () => ShuntUtil.CreateProxyGamePresetRule(ResolveDefaultProxyOutbound()));
+                    AddPresetMenuItem(T("AD block (REJECT)", "广告拦截 (REJECT)"), ShuntUtil.CreateAdBlockPresetRule);
+
+                    var presetDropdown = new DropDownButton
+                    {
+                        Content = T("Add preset", "添加预设"),
+                        Flyout = presetFlyout
+                    };
+
+                    var addBackboneBtn = Button(T("PassWall backbone", "PassWall 全套主干"), () =>
+                    {
+                        var proxyTarget = ResolveDefaultProxyOutbound();
+                        var existingNames = new HashSet<string>(
+                            ruleEditors.Select(r => r.NameBox.Text.Trim()).Where(n => n.Length > 0),
+                            StringComparer.OrdinalIgnoreCase);
+
+                        foreach (var preset in ShuntUtil.CreatePassWallBackbonePresets(proxyTarget))
+                        {
+                            if (!existingNames.Contains(preset.Name))
+                            {
+                                AddRuleRow(preset);
+                                existingNames.Add(preset.Name);
+                            }
+                        }
                         RebuildRulesUi();
                     });
-                    var addCnPresetBtn = Button(T("+ CN direct", "+ 国内直连"), () =>
-                    {
-                        AddRuleRow(ShuntUtil.CreateChinaDirectPresetRule());
-                        RebuildRulesUi();
-                    });
-                    var presetRow = Row(addRuleBtn, addAiPresetBtn, addCnPresetBtn);
+
+                    var presetRow = Row(addRuleBtn, presetDropdown, addBackboneBtn);
                     presetRow.Spacing = 6;
                     fields.Children.Add(presetRow);
 

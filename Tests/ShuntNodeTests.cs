@@ -104,6 +104,14 @@ public class ShuntNodeTests
             Rules = [new ShuntRule { Enabled = true, Outbound = ShuntServer.DirectOutbound, Ips = "999.999.999.999" }]
         };
         Assert.IsNotNull(ServerValidator.Validate(badIp));
+
+        var passWallBackbone = new ShuntServer
+        {
+            DefaultOutbound = ShuntServer.DirectOutbound,
+            Rules = [.. ShuntUtil.CreatePassWallBackbonePresets("n1"), ShuntUtil.CreateAdBlockPresetRule()]
+        };
+        Assert.AreEqual(7, passWallBackbone.Rules.Count);
+        Assert.IsNull(ServerValidator.Validate(passWallBackbone));
     }
 
     [TestMethod]
