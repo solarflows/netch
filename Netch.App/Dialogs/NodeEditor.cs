@@ -932,9 +932,24 @@ internal static class NodeEditor
                     var ruleEditors = new List<(ShuntRule Rule, CheckBox EnabledBox, TextBox NameBox, ComboBox OutboundBox, TextBox DomainsBox, TextBox IpsBox)>();
                     var rulesContainer = new StackPanel { Spacing = 8 };
 
+                    void DetachRuleCards()
+                    {
+                        foreach (var child in rulesContainer.Children)
+                        {
+                            if (child is Border border && border.Child is StackPanel cardPanel)
+                            {
+                                if (cardPanel.Children.FirstOrDefault() is Grid headerGrid)
+                                    headerGrid.Children.Clear();
+                                cardPanel.Children.Clear();
+                                border.Child = null;
+                            }
+                        }
+                        rulesContainer.Children.Clear();
+                    }
+
                     void RebuildRulesUi()
                     {
-                        rulesContainer.Children.Clear();
+                        DetachRuleCards();
                         for (var i = 0; i < ruleEditors.Count; i++)
                         {
                             var item = ruleEditors[i];
