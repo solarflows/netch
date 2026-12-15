@@ -194,6 +194,8 @@ public sealed class UpdateSafetyTests
             if (overwriteInPlace)
             {
                 var timestamp = File.GetLastWriteTimeUtc(exe);
+                // Ensure NTFS ChangeTime advances across the default 15.6ms Windows timer tick.
+                Thread.Sleep(35);
                 File.WriteAllText(exe, "version");
                 File.SetLastWriteTimeUtc(exe, timestamp);
             }
