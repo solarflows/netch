@@ -41,6 +41,20 @@
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(Configuration)' == 'Release' and '$(SelfContained)' == 'true' and '$(PublishSingleFile)' == 'true'">
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>partial</TrimMode>
+    <!-- WMI, Task Scheduler and Windows Firewall use runtime COM interop. -->
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <!-- Settings, node converters and release metadata still use reflection. -->
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+  </PropertyGroup>
+
+  <!-- WMI activates COM classes including WbemDefPath through reflection. -->
+  <ItemGroup Condition="'$(PublishTrimmed)' == 'true'">
+    <TrimmerRootAssembly Include="System.Management" />
+  </ItemGroup>
+
   <ItemGroup>
     <AssemblyMetadata Include="DeploymentMode" Value="self-contained" Condition="'$(SelfContained)' == 'true'" />
     <AssemblyMetadata Include="DeploymentMode" Value="framework-dependent" Condition="'$(SelfContained)' != 'true'" />
@@ -58,9 +72,9 @@
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
     <PackageReference Include="QRCoder" Version="1.9.0" />
-    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.0" />
-    <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="2.7.0" />
-    <PackageReference Include="System.Drawing.Common" Version="11.0.0" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="2.7.2" />
+    <PackageReference Include="System.Drawing.Common" Version="11.0.1" />
   </ItemGroup>
 
   <ItemGroup>

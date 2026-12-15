@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
@@ -9,6 +10,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Netch.JsonConverter;
 using Netch.Models;
 using Netch.Servers;
+using Netch.Services;
 using Netch.Utils;
 
 namespace Tests;
@@ -71,6 +73,47 @@ public class ClashImport
     }
 
     [TestMethod]
+    [DoNotParallelize]
+    public void ImportCandidatesReuseClashRecognitionAndPreserveGroupNames()
+    {
+        var previous = Netch.Global.Settings;
+        try
+        {
+            Netch.Global.Settings = new Setting
+            {
+                Subscription = [new Subscription { Remark = "clash yaml" }],
+                Server = [new SocksServer { Group = "custom", IsSub = false }]
+            };
+            var issues = new NodeImportIssues();
+            var (nodes, group) = ShareLink.ParseImportCandidates(ShareLink.URLSafeBase64Encode("\uFEFF" + ProxyList), issues);
+            Assert.AreEqual("Clash YAML (2)", group);
+            Assert.HasCount(2, nodes);
+            Assert.AreEqual(3, issues.Skipped);
+
+            const string link = "socks5://127.0.0.1:1080#proxies";
+            const string yaml = "    proxies:\n      - {type: socks5, name: One, server: one.example, port: 1080}";
+            const string inline = """{"proxy-providers":{"local":{"type":"inline","payload":[{"name":"x","type":"http","server":"p.example","port":80}]}}}""";
+            foreach (var input in new[] { link, "\uFEFF# source: https://example.org\n" + yaml, "// note\n" + yaml,
+                         "proxies: broken\n---\n" + inline, "<<: broken\n---\n" + yaml, inline })
+            {
+                foreach (var path in new string[] { null, "none.yaml", "custom.yml" })
+                {
+                    var result = ShareLink.ParseImportCandidates(input, new NodeImportIssues(), path);
+                    Assert.HasCount(1, result.Nodes);
+                    Assert.AreEqual(NodeGroupHelper.ResolveImportGroupName(input, path), result.Group);
+                }
+            }
+            var invalid = ShareLink.ParseImportCandidates("proxies: [\n" + link, new NodeImportIssues(), "custom.yml");
+            Assert.IsEmpty(invalid.Nodes);
+            Assert.AreEqual(Netch.Constants.DefaultGroup, invalid.Group);
+        }
+        finally
+        {
+            Netch.Global.Settings = previous;
+        }
+    }
+
+    [TestMethod]
     public void AnyTlsImportPreservesIdleSessionSettings()
     {
         const string yaml = """
@@ -126,9 +169,10 @@ public class ClashImport
     }
 
     [TestMethod]
-    [DataRow("", WebUtil.DefaultUserAgent)]
-    [DataRow("mihomo", "mihomo")]
-    public async Task SubscriptionRefreshRetainsIdsAndKeepsNodesOnFailureAsync(string userAgent, string expectedAgent)
+    [DoNotParallelize]
+    [DataRow("", SubscriptionUserAgents.Chrome, "Reader/2.0 (Windows)")]
+    [DataRow("mihomo", "mihomo", "mihomo")]
+    public async Task SubscriptionRefreshRetainsIdsAndKeepsNodesOnFailureAsync(string userAgent, string initialAgent, string afterDefaultChange)
     {
         using var port = new TcpListener(IPAddress.Loopback, 0);
         port.Start();
@@ -140,15 +184,20 @@ public class ClashImport
         var subscription = new Subscription { Remark = Guid.NewGuid().ToString(), Link = url, UserAgent = userAgent };
         var old = new ShadowsocksServer { Address = "ss.example", Port = 443, Group = subscription.Remark };
         var settings = Netch.Global.Settings;
+        var previousDefault = settings.SubscriptionUserAgent;
         settings.Server.Add(old);
         settings.Subscription.Add(subscription);
         try
         {
-            async Task<int> RefreshAsync(string body)
+            async Task<int> RefreshAsync(string body, string expectedAgent, string proposed = null, Action whileDownloading = null)
             {
-                var update = SubscriptionUtil.UpdateServerAsync(subscription);
+                var previousAgent = subscription.UserAgent;
+                var update = SubscriptionUtil.UpdateCoreAsync(subscription, proposedUserAgent: proposed);
                 var context = await listener.GetContextAsync().WaitAsync(TimeSpan.FromSeconds(5));
                 var requestAgent = context.Request.UserAgent;
+                var accept = context.Request.Headers["Accept"];
+                var beforeResponse = subscription.UserAgent;
+                whileDownloading?.Invoke();
                 context.Response.AddHeader("subscription-userinfo", "upload=10; download=20; total=100");
                 var payload = Encoding.UTF8.GetBytes(body);
                 context.Response.ContentLength64 = payload.Length;
@@ -156,24 +205,245 @@ public class ClashImport
                 context.Response.Close();
                 var count = await update.WaitAsync(TimeSpan.FromSeconds(5));
                 Assert.AreEqual(expectedAgent, requestAgent);
+                Assert.AreEqual("*/*", accept);
+                Assert.AreEqual(previousAgent, beforeResponse);
                 return count;
             }
 
-            Assert.AreEqual(2, await RefreshAsync(ProxyList));
+            settings.SubscriptionUserAgent = "";
+            Assert.AreEqual(2, await RefreshAsync(ProxyList, initialAgent));
+            var partialIssue = subscription.LastImportIssue;
+            Assert.IsFalse(string.IsNullOrWhiteSpace(partialIssue));
+            StringAssert.Contains(partialIssue, "3");
+            Assert.IsFalse(JsonSerializer.Serialize(subscription).Contains(nameof(subscription.LastImportIssue)));
             var imported = settings.Server.Where(node => node.Group == subscription.Remark).ToArray();
             Assert.AreEqual(old.Id, imported[0].Id);
             Assert.IsTrue(imported.All(node => node.IsSub));
             Assert.AreEqual(70UL, subscription.TrafficRemaining);
 
-            Assert.AreEqual(0, await RefreshAsync("proxies: [{type: snell}]"));
+            const string trial = "Trial/1.0";
+            var lastCheck = subscription.LastChecked;
+            Assert.AreEqual(0, await RefreshAsync("<html>unsupported</html>", trial, trial));
+            Assert.AreEqual(partialIssue, subscription.LastImportIssue);
+            Assert.AreEqual(userAgent, subscription.UserAgent);
+            Assert.AreEqual(lastCheck, subscription.LastChecked);
+            Assert.IsFalse(subscription.UpdateFailed);
+
+            if (userAgent.Length == 0)
+            {
+                Assert.AreEqual(0, await RefreshAsync(ProxyList, initialAgent,
+                    whileDownloading: () => settings.SubscriptionUserAgent = "Changed/1.0"));
+                Assert.AreEqual(lastCheck, subscription.LastChecked);
+                Assert.IsFalse(subscription.UpdateFailed);
+                CollectionAssert.AreEqual(imported, settings.Server.Where(node => node.Group == subscription.Remark).ToArray());
+            }
+
+            settings.SubscriptionUserAgent = "Reader/2.0 (Windows)";
+            Assert.AreEqual(0, await RefreshAsync("proxies: [{type: snell}]", afterDefaultChange));
             Assert.IsTrue(subscription.UpdateFailed);
+            StringAssert.Contains(subscription.LastImportIssue, "1");
+            Assert.AreEqual(userAgent, subscription.UserAgent);
             CollectionAssert.AreEqual(imported, settings.Server.Where(node => node.Group == subscription.Remark).ToArray());
+
+            Assert.AreEqual(0, await RefreshAsync(ProxyList, trial, trial, () => subscription.UserAgent = "Edited/1.0"));
+            Assert.AreEqual("Edited/1.0", subscription.UserAgent);
+            CollectionAssert.AreEqual(imported, settings.Server.Where(node => node.Group == subscription.Remark).ToArray());
+            subscription.UserAgent = userAgent;
+            Assert.AreEqual(2, await RefreshAsync(ProxyList, trial, trial));
+            Assert.AreEqual(trial, subscription.UserAgent);
+            Assert.AreEqual(1, await RefreshAsync("trojan://test@node.example:443", trial));
+            Assert.AreEqual(string.Empty, subscription.LastImportIssue);
+
+            var sing = new CustomCore { Protocol = Netch.Enums.EConfigType.VLESS, Mode = CustomCoreMode.SingboxConfig };
+            settings.CustomCores.Add(sing);
+            try
+            {
+                const string vless = "vless://test@node.example:443?security=tls";
+                Assert.AreEqual(1, await RefreshAsync(vless, trial));
+                var previous = settings.Server.Single(s => s.Group == subscription.Remark);
+                previous.ProtoExtra.CustomCoreId = sing.Id;
+                var pinned = vless + "&pcs=" + new string('a', 64);
+                Assert.AreEqual(0, await RefreshAsync(pinned, trial));
+                Assert.IsTrue(subscription.UpdateFailed);
+                Assert.IsFalse(string.IsNullOrEmpty(subscription.LastImportIssue));
+                Assert.AreSame(previous, settings.Server.Single(s => s.Group == subscription.Remark));
+
+                previous.ProtoExtra.CustomCoreId = CustomCoreHelper.BuiltInCoreId;
+                subscription.CustomCoreId = sing.Id;
+                Assert.AreEqual(1, await RefreshAsync(pinned, trial));
+                var updated = settings.Server.Single(s => s.Group == subscription.Remark);
+                Assert.AreEqual(previous.Id, updated.Id);
+                Assert.AreEqual(new string('a', 64), updated.CertSha);
+                Assert.AreEqual(string.Empty, subscription.LastImportIssue);
+            }
+            finally
+            {
+                settings.CustomCores.Remove(sing);
+            }
         }
         finally
         {
+            settings.SubscriptionUserAgent = previousDefault;
             settings.Subscription.Remove(subscription);
             settings.Server.RemoveAll(node => node.Group == subscription.Remark);
         }
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public async Task WizardPublishesOnlySuccessfulImportsAndPreservesConcurrentAdditions()
+    {
+        using var port = new TcpListener(IPAddress.Loopback, 0);
+        port.Start();
+        var url = $"http://127.0.0.1:{((IPEndPoint)port.LocalEndpoint).Port}/";
+        port.Stop();
+        using var listener = new HttpListener();
+        listener.Prefixes.Add(url);
+        listener.Start();
+
+        var settings = Netch.Global.Settings;
+        var draft = new Subscription { Remark = Guid.NewGuid().ToString(), Link = url };
+        var concurrent = new Subscription { Remark = draft.Remark, Link = url, UserAgent = "Other/1.0" };
+        async Task<int> ImportAsync(string content, Action whileDownloading = null)
+        {
+            var update = SubscriptionUtil.UpdateCoreAsync(draft, proposedUserAgent: "Wizard/1.0", addOnSuccess: true);
+            var context = await listener.GetContextAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.IsFalse(settings.Subscription.Contains(draft));
+            Assert.AreEqual("Wizard/1.0", context.Request.UserAgent);
+            whileDownloading?.Invoke();
+            context.Response.Close(Encoding.UTF8.GetBytes(content), false);
+            return await update.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        try
+        {
+            Assert.AreEqual(0, await ImportAsync("invalid"));
+            Assert.IsFalse(settings.Subscription.Contains(draft));
+            Assert.AreEqual(0, await ImportAsync(ProxyList, () => settings.Subscription.Add(concurrent)));
+            Assert.AreSame(concurrent, settings.Subscription.Single(s => s.Link == url));
+            Assert.IsFalse(settings.Server.Any(s => s.Group == concurrent.Remark));
+            concurrent.Link = url + "other";
+            Assert.AreEqual(2, await ImportAsync(ProxyList));
+            Assert.AreSame(draft, settings.Subscription.Single(s => s.Link == url));
+            Assert.AreNotEqual(concurrent.Remark, draft.Remark);
+            Assert.AreEqual("Wizard/1.0", draft.UserAgent);
+            Assert.AreEqual(2, settings.Server.Count(s => s.Group == draft.Remark));
+        }
+        finally
+        {
+            settings.Subscription.Remove(draft);
+            settings.Subscription.Remove(concurrent);
+            settings.Server.RemoveAll(s => s.Group == draft.Remark || s.Group == concurrent.Remark);
+        }
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task WizardPublishesSubscriptionOnlyAfterSaving(bool isNew)
+    {
+        using var port = new TcpListener(IPAddress.Loopback, 0);
+        port.Start();
+        var url = $"http://127.0.0.1:{((IPEndPoint)port.LocalEndpoint).Port}/";
+        port.Stop();
+        using var listener = new HttpListener();
+        listener.Prefixes.Add(url);
+        listener.Start();
+
+        var previous = Netch.Global.Settings;
+        var settings = Netch.Global.Settings = new Setting();
+        var sub = new Subscription { Link = url, Remark = "test", UserAgent = "Old/1.0", TrafficRemaining = 42 };
+        var old = new SocksServer("old.example", 1080) { IsSub = true, Group = "test" };
+        if (!isNew)
+        {
+            settings.Subscription.Add(sub);
+            settings.Server.Add(old);
+        }
+
+        var successes = 0;
+        void OnNotify(string message, bool success)
+        {
+            if (success)
+                successes++;
+        }
+        void AssertUnchanged()
+        {
+            Assert.AreEqual(isNew ? 0 : 1, settings.Subscription.Count);
+            Assert.AreEqual(isNew ? 0 : 1, settings.Server.Count);
+            if (!isNew)
+            {
+                Assert.AreSame(sub, settings.Subscription.Single());
+                Assert.AreSame(old, settings.Server.Single());
+            }
+            Assert.AreEqual("Old/1.0", sub.UserAgent);
+            Assert.IsNull(sub.LastChecked);
+            Assert.IsNull(sub.LastUpdated);
+            Assert.IsFalse(sub.UpdateFailed);
+            Assert.AreEqual(42UL, sub.TrafficRemaining);
+            Assert.AreEqual(0, successes);
+        }
+        async Task<int> ImportAsync(bool fail)
+        {
+            var update = SubscriptionUtil.UpdateCoreAsync(sub, proposedUserAgent: "New/1.0", addOnSuccess: isNew,
+                prepareNew: _ =>
+                {
+                    Assert.IsTrue(isNew);
+                    sub.CustomCoreId = "chosen";
+                    return Task.CompletedTask;
+                },
+                persist: async draft =>
+                {
+                    await Task.Yield();
+                    AssertUnchanged();
+                    Assert.AreEqual("New/1.0", draft.Subscription.Single().UserAgent);
+                    Assert.AreEqual(isNew ? "chosen" : null, draft.Subscription.Single().CustomCoreId);
+                    Assert.AreEqual(2, draft.Server.Count);
+                    if (fail)
+                        throw new IOException("Cannot replace settings file");
+                });
+            var context = await listener.GetContextAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            context.Response.Close(Encoding.UTF8.GetBytes(ProxyList), false);
+            return await update.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+
+        AppEvents.NotificationRequested += OnNotify;
+        try
+        {
+            await Assert.ThrowsAsync<IOException>(() => ImportAsync(true));
+            AssertUnchanged();
+            Assert.AreEqual(2, await ImportAsync(false));
+            Assert.AreSame(sub, settings.Subscription.Single());
+            Assert.AreEqual("New/1.0", sub.UserAgent);
+            Assert.AreEqual(2, settings.Server.Count);
+            Assert.AreEqual(1, successes);
+        }
+        finally
+        {
+            AppEvents.NotificationRequested -= OnNotify;
+            Netch.Global.Settings = previous;
+        }
+    }
+
+    [TestMethod]
+    public void NodeGroupCountsPreserveManualNodesAndSameNamedImports()
+    {
+        Server[] nodes =
+        [
+            new SocksServer { Group = " Shared ", IsSub = true },
+            new SocksServer { Group = "shared", IsSub = true },
+            new SocksServer { Group = " SHARED ", IsSub = false },
+            new SocksServer { Group = "zulu", IsSub = false },
+            new SocksServer { Group = "Alpha", IsSub = false },
+            new SocksServer { Group = "alpha", IsSub = false },
+            new SocksServer { Group = " ", IsSub = false },
+            new SocksServer { Group = " none ", IsSub = true }
+        ];
+        var counts = NodeGroupHelper.CountGroups(nodes);
+        Assert.AreEqual(2, counts.Subscriptions["Shared"]);
+        Assert.IsFalse(counts.Subscriptions.ContainsKey("empty"));
+        Assert.AreEqual(2, counts.Manual);
+        CollectionAssert.AreEqual(new[] { ("Alpha", 2), ("SHARED", 1), ("zulu", 1) },
+            counts.Imported.Select(pair => (pair.Key, pair.Value)).ToArray());
     }
 
     [TestMethod]
@@ -374,7 +644,7 @@ public class ClashImport
     public void ClashImportParsesTrustTunnelMieruShadowQuicAndAmneziaWgAndRejectsInvalidVariants()
     {
         var wgKey = Convert.ToBase64String(Enumerable.Range(1, 32).Select(n => (byte)n).ToArray());
-        var patternB64 = Convert.ToBase64String([10, 20, 30, 40]);
+        var patternB64 = Convert.ToBase64String([8, 1]); // TrafficPattern.seed = 1
 
         var yaml = $"""
             proxies:

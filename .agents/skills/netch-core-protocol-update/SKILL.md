@@ -20,19 +20,21 @@ Refer to [references/protocol-matrix.md](./references/protocol-matrix.md) for th
 
 | Component | Output Location | Build / Update Source | SHA-256 Check | In-App Updater (`Netch.App`) |
 | --- | --- | --- | --- | --- |
-| `mihomo` | `Other/release/mihomo.exe` -> `bin/` | [Other/mihomo/build.ps1](../../../Other/mihomo/build.ps1) | `$null` in [build.ps1](../../../build.ps1) | `Downloads.Cores` (`Mihomo`) |
-| `sing-box` + `libcronet.dll` | `Storage/sing_box/` -> `bin/sing_box/` | Replace from `SagerNet/sing-box` Windows amd64 zip | — | `Downloads.Cores` (`sing-box`) + `CoreFiles` |
-| `xray` | `Other/release/xray.exe` -> `bin/` | [Other/xray/build.ps1](../../../Other/xray/build.ps1) | Both `Other/xray/build.ps1` & [build.ps1](../../../build.ps1) | `Downloads.Cores` (`Xray-core`) |
-| `tun2socks` | `Other/release/tun2socks-windows-amd64.exe` -> `bin/` | [Other/tun2socks/build.ps1](../../../Other/tun2socks/build.ps1) | Both `Other/tun2socks/build.ps1` & [build.ps1](../../../build.ps1) | `Downloads.Cores` (`tun2socks`) |
-| `pcap2socks` | `Other/release/pcap2socks.exe` -> `bin/` | [Other/pcap2socks/build.ps1](../../../Other/pcap2socks/build.ps1) | Both `Other/pcap2socks/build.ps1` & [build.ps1](../../../build.ps1) | `Downloads.Cores` (`pcap2socks`) |
-| `wintun` | `Other/release/wintun.dll` -> `bin/` | [Other/wintun/build.ps1](../../../Other/wintun/build.ps1) | Both `Other/wintun/build.ps1` & [build.ps1](../../../build.ps1) | `Downloads.Cores` (`WinTUN`) |
+| `mihomo` | `Other/release/mihomo.exe` -> `bin/` | [Other/cores.psd1](../../../Other/cores.psd1) | `Other/cores.psd1` | `Downloads.Cores` (`Mihomo`) |
+| `sing-box` + `libcronet.dll` | `Storage/sing_box/` (tests) → `bin/sing_box/` on demand | Replace from `SagerNet/sing-box` Windows amd64 zip | — | `Downloads.Cores` (`sing-box`) + `CoreFiles` |
+| `xray` | `Other/release/xray.exe` (tests) → `bin/` on demand | [Other/cores.psd1](../../../Other/cores.psd1) | `Other/cores.psd1` | `Downloads.Cores` (`Xray-core`) |
+| `tun2socks` | `Other/release/tun2socks-windows-amd64.exe` -> `bin/` | [Other/cores.psd1](../../../Other/cores.psd1) | `Other/cores.psd1` | `Downloads.Cores` (`tun2socks`) |
+| `pcap2socks` | `Other/release/pcap2socks.exe` -> `bin/` | [Other/cores.psd1](../../../Other/cores.psd1) | `Other/cores.psd1` | `Downloads.Cores` (`pcap2socks`) |
+| `wintun` | `Other/release/wintun.dll` -> `bin/` | [Other/cores.psd1](../../../Other/cores.psd1) | `Other/cores.psd1` | `Downloads.Cores` (`WinTUN`) |
 
 ### Procedure
 
-1. **`Other/*` binary downloads (`xray`, `tun2socks`, `pcap2socks`, `wintun`, `mihomo`)**:
-   - Bump `$version`, `$expectedSha256` (archive), and `$expectedBinarySha256` (extracted binary) in `Other/<core>/build.ps1`.
-   - Run `& .\Other\<core>\build.ps1` to verify the download, extract into `Other/release/`, and get the extracted SHA-256.
-   - Update the matching entry in `Test-OtherCoresCurrent` inside [build.ps1](../../../build.ps1) (CI caches `Other/release/` keyed by `./sha256.ps1 ./Other` in [.github/workflows/build.yml](../../../.github/workflows/build.yml)).
+Xray and sing-box are optional downloads. The default portable packages exclude both. Keep the test copies below for offline schema checks. For a new first-install version update the matching version and upstream ZIP SHA-256 in [OptionalCore.cs](../../../Netch.Core/Services/OptionalCore.cs). Use stable releases only, including for optional cores. Verify both sing-box files install together. Enable MASQUE only on a compatible stable release.
+
+1. **Bundled core downloads (`xray`, `tun2socks`, `pcap2socks`, `wintun`, `mihomo`)**:
+   - Update the release URL, ZIP entry if needed, and existing archive/binary SHA-256 checks in [Other/cores.psd1](../../../Other/cores.psd1).
+   - Run `& .\Other\build.ps1 -Core <name>` to refresh one core in `Other/release/`, or run without `-Core` to refresh all five.
+   - The root [build.ps1](../../../build.ps1) reads the same manifest to validate cached binaries. CI caches `Other/release/` keyed by the build scripts and core manifest via `hashFiles`.
 2. **`sing-box` + Naive `libcronet.dll`**:
    - Replace `sing-box.exe`, `libcronet.dll`, and `LICENSE` together in `Storage/sing_box/` from the same official release archive. Never ship `sing-box.exe` without sibling `libcronet.dll`.
    - Verify `Netch.App/Services/Downloads.cs` (`Cores` asset filename pattern, version CLI argument, and `CoreFiles` copying sibling `libcronet.dll`).
@@ -97,7 +99,7 @@ Validate [Netch.Core/Resources/i18n/zh-CN](../../../Netch.Core/Resources/i18n/zh
 
 When preparing portable packages (see repo root `AGENTS.md` and [.github/workflows/release.yml](../../../.github/workflows/release.yml)):
 
-- **WinUI self-contained single-file package (default)**: `./build.ps1 -Configuration Release -OutputPath release` (or `-SelfContained $true`) -> verify root `Netch.App.exe`, sibling `bin/sing_box/libcronet.dll`, `bin/`, `mode/`, `logging/`, `data/`, and `licenses/` (`LICENSE`, `NOTICE.txt`, `Components.md`).
+- **WinUI self-contained single-file package (default)**: `./build.ps1 -Configuration Release -OutputPath release` (or `-SelfContained $true`) -> verify root `Netch.App.exe`, bundled `bin/mihomo.exe`, `bin/`, `mode/`, `logging/`, `data/`, and `licenses/` (`LICENSE`, `NOTICE.txt`, `Components.md`).
 - **WinUI framework-dependent single-file package (requires system `.NET 10 Runtime (x64)`)**: `./build.ps1 -Configuration Release -OutputPath release-framework-dependent -SelfContained $false` -> verify the same single-file directory layout with only `Netch.App.exe` at the root.
 
 ---

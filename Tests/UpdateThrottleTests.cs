@@ -110,6 +110,8 @@ public class UpdateThrottleTests
             var zipPath = Path.Combine(tempDir.FullName, "update.zip");
             using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
             {
+                zip.CreateEntry("./");
+                zip.CreateEntry("data/");
                 WriteEntry(zip, "Netch.App.exe", "zip-app-payload");
                 WriteEntry(zip, "bin/nfdriver.sys", "zip-nfdriver-payload");
                 WriteEntry(zip, "bin/sing_box/libcronet.dll", "zip-cronet-payload");
@@ -117,8 +119,10 @@ public class UpdateThrottleTests
 
             var zipOut = Path.Combine(tempDir.FullName, "out-zip");
             var zipProgress = new List<ArchiveExtractProgress>();
+            RefuseInsufficientSpace(zipPath);
             UpdateArchiveExtractor.ExtractToDirectory(zipPath, zipOut, new ExtractionProgress(zipProgress.Add));
             AssertExtractionProgress(zipProgress, 3);
+            Assert.IsTrue(Directory.Exists(Path.Combine(zipOut, "data")));
             Assert.AreEqual("zip-app-payload", File.ReadAllText(Path.Combine(zipOut, "Netch.App.exe")));
             Assert.AreEqual("zip-nfdriver-payload", File.ReadAllText(Path.Combine(zipOut, "bin", "nfdriver.sys")));
             Assert.AreEqual("zip-cronet-payload", File.ReadAllText(Path.Combine(zipOut, "bin", "sing_box", "libcronet.dll")));
@@ -129,6 +133,7 @@ public class UpdateThrottleTests
 
             var sevenZipOut = Path.Combine(tempDir.FullName, "out-7z");
             var sevenZipProgress = new List<ArchiveExtractProgress>();
+            RefuseInsufficientSpace(sevenZipPath);
             UpdateArchiveExtractor.ExtractToDirectory(sevenZipPath, sevenZipOut, new ExtractionProgress(sevenZipProgress.Add));
             AssertExtractionProgress(sevenZipProgress, 4);
             Assert.AreEqual("app-exe-payload", File.ReadAllText(Path.Combine(sevenZipOut, "Netch.App.exe")));
@@ -151,6 +156,20 @@ public class UpdateThrottleTests
         finally
         {
             tempDir.Delete(recursive: true);
+        }
+
+        static void RefuseInsufficientSpace(string archive)
+        {
+            var output = archive + ".insufficient";
+            long required = 0;
+            Assert.ThrowsExactly<IOException>(() =>
+                UpdateArchiveExtractor.ExtractToDirectory(archive, output, null, checkSpace: bytes =>
+                {
+                    required = bytes;
+                    throw new IOException("Insufficient disk space");
+                }));
+            Assert.IsTrue(required > 0);
+            Assert.IsEmpty(Directory.GetFiles(output, "*", SearchOption.AllDirectories));
         }
 
         static void WriteEntry(ZipArchive archive, string entryName, string content)
@@ -213,7 +232,7 @@ public class UpdateThrottleTests
             transfer.CopyAsync(stalled, target, null, _ => { }, CancellationToken.None));
 
         using var truncated = new MemoryStream([1, 2]);
-        await Assert.ThrowsExactlyAsync<IOException>(() =>
+        await Assert.ThrowsExactlyAsync<System.Net.Http.HttpRequestException>(() =>
             transfer.CopyAsync(truncated, target, 3, _ => { }, CancellationToken.None));
     }
 

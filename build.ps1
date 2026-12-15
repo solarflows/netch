@@ -31,7 +31,12 @@ param (
 
 	[Parameter()]
 	[string]
-	$Version = ''
+	$Version = '',
+
+	# Share successful downloads between the two packages built in one CI step.
+	[Parameter()]
+	[hashtable]
+	$DownloadedAssets = @{}
 )
 
 $ErrorActionPreference = 'Stop'
@@ -78,28 +83,37 @@ function Resolve-MSBuild {
 	throw 'MSBuild not found. Install Visual Studio 2026 with "Desktop development with C++", or run from Developer PowerShell for VS.'
 }
 
-function Test-OtherCoresCurrent {
-	$expectedHashes = @{
-		'.\Other\release\pcap2socks.exe'                  = 'de84f4a32c8c9d4888197345d52ba793e4bdf510614852e76f336f627e43def3'
-		'.\Other\release\tun2socks-windows-amd64.exe'     = '076b3c3d6a372bae3f49f2b415a4105f70c30a3ed3caaed7979390e649892559'
-		'.\Other\release\wintun.dll'                      = 'e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce'
-		'.\Other\release\xray.exe'                        = '1ca7a2cf61ba2c5d20b21a80d405b57933939751081cb289f07bd8ddf7cc3185'
-		'.\Other\release\mihomo.exe'                      = $null
+function Copy-BundledData {
+	param ([string] $File, [string[]] $Urls)
+
+	$target = Join-Path $OutputPath "bin\$File"
+	$previous = $DownloadedAssets[$File]
+	if ($previous -and (Test-Path -LiteralPath $previous -PathType Leaf)) {
+		Copy-Item -LiteralPath $previous -Destination $target -Force
+		return
 	}
 
-	foreach ($entry in $expectedHashes.GetEnumerator()) {
-		if (-Not (Test-Path $entry.Key)) {
-			return $false
+	foreach ($url in $Urls) {
+		try {
+			Invoke-WebRequest -Uri $url -OutFile $target
+			$DownloadedAssets[$File] = $target
+			return
 		}
-		if ($entry.Value) {
-			$actual = (Get-FileHash $entry.Key -Algorithm SHA256).Hash.ToLowerInvariant()
-			if ($actual -ne $entry.Value) {
-				return $false
-			}
+		catch {
+			Write-Warning "Download $File from $url failed: $_"
 		}
 	}
 
-	return $true
+	$fallback = Join-Path $storagePath $File
+	if (Test-Path -LiteralPath $fallback -PathType Leaf) {
+		Write-Warning "Using local fallback $fallback"
+		Copy-Item -LiteralPath $fallback -Destination $target -Force
+	}
+	else {
+		# Do not package a partial response if a transfer was interrupted.
+		[IO.File]::Delete($target)
+		Write-Warning "No local copy of $File exists."
+	}
 }
 
 function Copy-BundledModes {
@@ -177,83 +191,34 @@ try {
 		New-Item -ItemType Directory -Name 'bin' | Out-Null
 		Copy-BundledModes (Join-Path $PWD 'mode') (Join-Path $PWD 'bin')
 		Copy-Item -LiteralPath "$storagePath\stun.txt", "$storagePath\nfdriver.sys", "$storagePath\aiodns.conf" -Destination 'bin' -Force
-		Copy-Item -LiteralPath "$storagePath\sing_box" -Destination 'bin' -Recurse -Force
-
-		# The GeoIP database is only used to show the exit country. A network
-		# hiccup should not fail the whole build when a local copy is available.
-		$geoIpTarget = 'bin\GeoLite2-Country.mmdb'
-		$geoIpFallback = Join-Path $storagePath 'GeoLite2-Country.mmdb'
-		try {
-			Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/Loyalsoldier/geoip/release/Country.mmdb' -OutFile $geoIpTarget
-		}
-		catch {
-			if (Test-Path -LiteralPath $geoIpFallback) {
-				Write-Warning "Download GeoIP database failed, using $geoIpFallback"
-				Copy-Item -LiteralPath $geoIpFallback -Destination $geoIpTarget -Force
-			}
-			else {
-				Write-Warning "Download GeoIP database failed and no local copy exists: $_"
-			}
-		}
 
 		New-Item -ItemType Directory -Name 'pac' -Path 'bin' -Force | Out-Null
-		foreach ($pacName in @('proxy-list.txt', 'gfw.txt', 'direct-list.txt')) {
-			$pacTarget = "bin\pac\$pacName"
-			$pacFallback = Join-Path $storagePath "pac\$pacName"
-			$downloaded = $false
-			foreach ($pacUrl in @(
+		foreach ($pacName in 'proxy-list.txt', 'gfw.txt', 'direct-list.txt') {
+			Copy-BundledData "pac\$pacName" @(
 				"https://raw.githubusercontent.com/Loyalsoldier/v2ray-rules-dat/release/$pacName",
 				"https://cdn.jsdelivr.net/gh/Loyalsoldier/v2ray-rules-dat@release/$pacName"
-			)) {
-				try {
-					Invoke-WebRequest -Uri $pacUrl -OutFile $pacTarget
-					$downloaded = $true
-					break
-				}
-				catch {
-					Write-Warning "Download PAC rule $pacName from $pacUrl failed: $_"
-				}
-			}
-			if (-not $downloaded) {
-				if (Test-Path -LiteralPath $pacFallback) {
-					Write-Warning "Using local fallback $pacFallback for PAC rule $pacName"
-					Copy-Item -LiteralPath $pacFallback -Destination $pacTarget -Force
-				}
-				else {
-					Write-Warning "Download PAC rule $pacName failed and no local copy exists."
-				}
-			}
+			)
 		}
 	}
 	finally {
 		Pop-Location
 	}
 
-	if (-Not (Test-OtherCoresCurrent)) {
-		# Scripts extracted from a downloaded archive carry the "downloaded from
-		# the internet" mark, which a RemoteSigned execution policy refuses to
-		# run. They are part of this source tree, so clear the mark first.
-		Get-ChildItem -Path '.\Other' -Filter '*.ps1' -Recurse | Unblock-File
-
-		# The core build scripts handle their own errors; do not let the strict
-		# preference of this script turn their non-fatal messages into failures.
-		$previousPreference = $ErrorActionPreference
-		$ErrorActionPreference = 'Continue'
-		try {
-			& .\Other\build.ps1
+	$otherCores = Import-PowerShellDataFile (Join-Path $PSScriptRoot 'Other\cores.psd1')
+	# Xray remains in the manifest for the offline protocol tests.
+	foreach ($name in $otherCores.Keys | Where-Object { $_ -ne 'xray' } | Sort-Object) {
+		$core = $otherCores[$name]
+		$binary = Join-Path $PSScriptRoot "Other\release\$($core.File)"
+		if (-not (Test-Path -LiteralPath $binary -PathType Leaf) -or
+			($core.BinarySha256 -and (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash -ne $core.BinarySha256)) {
+			Unblock-File -LiteralPath '.\Other\build.ps1'
+			& .\Other\build.ps1 -Core $name
+			if ($LASTEXITCODE -ne 0) {
+				throw "Building $name failed with exit code $LASTEXITCODE"
+			}
 		}
-		finally {
-			$ErrorActionPreference = $previousPreference
-		}
-		if ($LASTEXITCODE -ne 0) {
-			throw "Building proxy cores failed with exit code $LASTEXITCODE"
-		}
+		Copy-Item -LiteralPath $binary -Destination "$OutputPath\bin" -Force
 	}
-	if (Test-Path '.\Other\release\*.bin') {
-		Copy-Item -Force '.\Other\release\*.bin' "$OutputPath\bin"
-	}
-	Copy-Item -Force '.\Other\release\*.dll' "$OutputPath\bin"
-	Copy-Item -Force '.\Other\release\*.exe' "$OutputPath\bin" -Exclude 'v2ray-sn.exe', 'tun2socks-windows-amd64-v3.exe'
 
 	$executable = 'Netch.App.exe'
 	$project = '.\Netch.App\Netch.App.csproj'
@@ -302,9 +267,12 @@ try {
 	}
 	$licensePath = Join-Path $OutputPath 'licenses'
 	Copy-Item -Force '.\LICENSE', '.\NOTICE.txt' $licensePath
+	Copy-Item -LiteralPath "$storagePath\sing_box\LICENSE" -Destination (Join-Path $licensePath 'sing-box.txt') -Force
 	Copy-Item -LiteralPath "$storagePath\README.md" -Destination (Join-Path $licensePath 'Components.md') -Force
-	if (-not (Test-Path -LiteralPath (Join-Path $OutputPath 'bin\sing_box\libcronet.dll') -PathType Leaf)) {
-		throw 'Missing bin\sing_box\libcronet.dll in build output.'
+	foreach ($path in 'bin\xray.exe', 'bin\sing_box') {
+		if (Test-Path -LiteralPath (Join-Path $OutputPath $path)) {
+			throw "Optional core unexpectedly bundled: $path"
+		}
 	}
 
 	$redirectorPath = ".\Redirector\bin\$Configuration"
@@ -343,11 +311,6 @@ try {
 		}
 	}
 	Copy-Item -Force ".\RouteHelper\bin\$Configuration\RouteHelper.bin" "$OutputPath\bin"
-
-	if ( $Configuration.Equals('Release') ) {
-		Remove-Item -Force "$OutputPath\*.pdb" -ErrorAction SilentlyContinue
-		Remove-Item -Force "$OutputPath\*.xml" -ErrorAction SilentlyContinue
-	}
 }
 catch {
 	Write-Host "Build failed: $_" -ForegroundColor Red

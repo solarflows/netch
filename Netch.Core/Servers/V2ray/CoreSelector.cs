@@ -15,10 +15,8 @@ public static class CoreSelector
         ExternalCli
     }
 
-    internal static CoreKind SelectCore(Server server)
-    {
-        return ResolveProbeCore(server).Kind;
-    }
+    internal static CoreKind SelectCore(Server server, Subscription? importing = null, XhttpOptions? xhttp = null) =>
+        ResolveProbeCore(server, importing, xhttp).Kind;
 
     public static bool IsDirectSocks5(Server server)
     {
@@ -56,15 +54,16 @@ public static class CoreSelector
         };
     }
 
-    internal static (CoreKind Kind, string? CustomExecutablePath) ResolveProbeCore(Server server)
+    internal static (CoreKind Kind, string? CustomExecutablePath) ResolveProbeCore(
+        Server server, Subscription? importing = null, XhttpOptions? xhttp = null)
     {
         if (server.ConfigType == EConfigType.ExternalCli)
             return (CoreKind.ExternalCli, null);
 
-        if (server.ConfigType == EConfigType.UrlTest)
+        if (server.ConfigType is EConfigType.UrlTest or EConfigType.Shunt)
             return (CoreKind.Mihomo, null);
 
-        if (CustomCoreHelper.ResolveForServer(server) is { } customCore)
+        if (CustomCoreHelper.ResolveForServer(server, importing) is { } customCore)
         {
             var kind = customCore.Mode switch
             {
@@ -76,13 +75,13 @@ public static class CoreSelector
             return (kind, CustomCoreHelper.NormalizeExecutableInput(customCore.ExecutablePath));
         }
 
-        return (SelectBuiltInCore(server), null);
+        return (SelectBuiltInCore(server, xhttp), null);
     }
 
-    private static CoreKind SelectBuiltInCore(Server server)
+    private static CoreKind SelectBuiltInCore(Server server, XhttpOptions? xhttp = null)
     {
         if (UsesXhttp(server))
-            return CanUseMihomoXhttp(server) ? CoreKind.Mihomo : CoreKind.Xray;
+            return CanUseMihomoXhttp(server, xhttp) ? CoreKind.Mihomo : CoreKind.Xray;
 
         return UsesSingbox(server) ? CoreKind.Singbox : CoreKind.Mihomo;
     }
@@ -113,7 +112,7 @@ public static class CoreSelector
             };
         }
 
-        return SelectCore(server) switch
+        return SelectBuiltInCore(server) switch
         {
             CoreKind.Xray => new XrayController(),
             CoreKind.Singbox => new SingboxController(),
@@ -121,10 +120,11 @@ public static class CoreSelector
         };
     }
 
-    private static bool CanUseMihomoXhttp(Server server)
+    private static bool CanUseMihomoXhttp(Server server, XhttpOptions? xhttp)
     {
         return server.ConfigType == EConfigType.VLESS &&
-            (server.Extra.IsNullOrWhiteSpace() || server.Extra.Trim() == "{}") &&
+            (server.Extra.IsNullOrWhiteSpace() || server.Extra.Trim() == "{}" ||
+                server.ProtoExtra.PreferMihomoXhttp && (xhttp ?? XhttpOptions.ForServer(server))?.Mihomo != null) &&
             (server.HeaderType is null or "" or "none" || Constants.XhttpMode.Contains(server.HeaderType)) &&
             server.StreamSecurity?.Trim().ToLowerInvariant() is null or "" or "none" or "tls" &&
             server.Cert.IsNullOrEmpty() && server.CertSha.IsNullOrEmpty() &&
@@ -151,6 +151,8 @@ public static class CoreSelector
         var security = server.StreamSecurity?.Trim().ToLowerInvariant();
         if (server.ConfigType is EConfigType.Naive or EConfigType.MASQUE ||
             (server.Cert.IsNotEmpty() && server is not (SSHServer or ShadowsocksRServer or SocksServer or WireGuardServer)) ||
+            // Mihomo forces XUDP for VLESS whenever packet-addr isn't enabled.
+            (server is VLESSServer && server.ProtoExtra.PacketEncoding == "none") ||
             (server is SocksServer && server.ProtoExtra.Uot == true) ||
             (network == "quic" && server is VLESSServer or VMessServer or TrojanServer))
             return true;
@@ -159,7 +161,7 @@ public static class CoreSelector
         {
             TrojanServer => (network is "http" or "h2") || (security is null or "" or "none"),
             VMessServer => (network is "http" or "h2") && (security is null or "" or "none"),
-            HttpServer => SingboxController.BuildHeaders(server.ProtoExtra.HttpHeaders).Values.Any(values => values.Count > 1)
+            HttpServer => ProxyHeaders.Parse(server.ProtoExtra.HttpHeaders).Values.Any(values => values.Count > 1)
                 || server.GetAlpn() is { Count: > 0 } || server.Fingerprint.IsNotEmpty() && server.Fingerprint != "none",
             Hysteria2Server => server.CertSha.IsNullOrWhiteSpace() && (server.ProtoExtra.HopIntervalMax.IsNotEmpty()
                 || server.ProtoExtra.BbrProfile.IsNotEmpty()

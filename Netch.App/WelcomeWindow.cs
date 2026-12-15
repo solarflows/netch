@@ -33,7 +33,7 @@ internal sealed class WelcomeWindow : Window
     private enum ImportSourceTab
     {
         Subscription,
-        ClashYaml,
+        File,
         Clipboard,
         Manual
     }
@@ -80,6 +80,8 @@ internal sealed class WelcomeWindow : Window
     private IReadOnlyList<(string Name, string Rule)>? _installed;
     private ImportSourceTab _sourceTab = ImportSourceTab.Subscription;
     private string _subscriptionUrl = "";
+    private SubscriptionUserAgentPicker? _subscriptionAgent;
+    private (Subscription? Source, string? UserAgent) _loadedSubscription;
     private string _statusMessage = "";
     private StatusSeverity _statusSeverity = StatusSeverity.None;
     private Task<bool>? _subscriptionImport;
@@ -179,6 +181,14 @@ internal sealed class WelcomeWindow : Window
 
         AppEvents.NodeDelaysChanged += OnNodeDelaysChanged;
         AppEvents.DelayTestProgressChanged += OnDelayTestProgressChanged;
+        Activated += (_, e) =>
+        {
+            if (e.WindowActivationState != WindowActivationState.Deactivated)
+            {
+                _subscriptionAgent?.RefreshFavorites(Global.Settings.CustomSubscriptionUserAgents);
+                SyncSubscriptionAgent();
+            }
+        };
         Closed += (_, _) =>
         {
             _closed = true;
@@ -358,7 +368,7 @@ internal sealed class WelcomeWindow : Window
     {
         var tabs = Row(
             SourceTabButton(ImportSourceTab.Subscription, Icons.Link, T("Subscription URL", "订阅链接")),
-            SourceTabButton(ImportSourceTab.ClashYaml, Icons.OpenFile, T("Clash YAML file", "Clash YAML 文件")),
+            SourceTabButton(ImportSourceTab.File, Icons.OpenFile, T("Import from file", "从文件导入")),
             SourceTabButton(ImportSourceTab.Clipboard, Icons.Paste, T("Clipboard", "剪贴板")),
             SourceTabButton(ImportSourceTab.Manual, Icons.Add, T("Add manually", "手动添加")));
         tabs.Name = "ImportSourceTabs";
@@ -407,7 +417,7 @@ internal sealed class WelcomeWindow : Window
             _sourceContent,
             _statusStrip);
         step.Spacing = 12;
-        return step;
+        return Scroll(step, 0);
     }
 
     private Button SourceTabButton(ImportSourceTab tab, string glyph, string label)
@@ -442,7 +452,7 @@ internal sealed class WelcomeWindow : Window
         _sourceContent.Content = _sourceTab switch
         {
             ImportSourceTab.Subscription => BuildSubscriptionTab(),
-            ImportSourceTab.ClashYaml => BuildClashYamlTab(),
+            ImportSourceTab.File => BuildFileTab(),
             ImportSourceTab.Clipboard => BuildClipboardTab(),
             _ => BuildManualTab()
         };
@@ -460,11 +470,21 @@ internal sealed class WelcomeWindow : Window
             VerticalContentAlignment = VerticalAlignment.Center
         };
         AutomationProperties.SetName(_linkBox, label);
-        _linkBox.TextChanged += (_, _) => _subscriptionUrl = _linkBox.Text;
+        var agent = SubscriptionUserAgentPicker.ForWizard(_subscriptionAgent);
+        _subscriptionAgent = agent;
+        _linkBox.TextChanging += (sender, _) =>
+        {
+            var text = sender.Text;
+            if (text == _subscriptionUrl)
+                return;
+            _subscriptionUrl = text;
+            SyncSubscriptionAgent();
+        };
         _linkBox.KeyDown += LinkKeyDown;
 
         var importBusy = _subscriptionImport is { IsCompleted: false };
         _linkBox.IsEnabled = !importBusy;
+        agent.SetEnabled(!importBusy);
         _importSubButton = new Button
         {
             Content = IconContent(Icons.Download, T("Import", "导入")),
@@ -479,22 +499,22 @@ internal sealed class WelcomeWindow : Window
         var hint = Caption(T("Creates a subscription group updated every 6 hours.", "自动创建订阅分组，默认每 6 小时更新。"));
         hint.TextWrapping = TextWrapping.Wrap;
 
-        var panel = Stack(WizardField(label, inputRow), hint);
+        var panel = Stack(WizardField(label, inputRow), agent.View, hint);
         panel.Spacing = 8;
         return panel;
     }
 
-    private UIElement BuildClashYamlTab()
+    private UIElement BuildFileTab()
     {
-        var title = Text(T("Import from a local Clash file", "从本地文件导入 Clash 配置"), 14.5, strong: true);
-        var desc = Caption(T("Supports .yaml, .yml, and .txt files. Nodes are grouped by file name.",
-            "支持 .yaml / .yml / .txt，自动按文件名创建本地分组。"));
+        var title = Text(T("Import nodes from a file", "从文件导入节点"), 14.5, strong: true);
+        var desc = Caption(T("Choose a YAML, JSON, TXT or WireGuard .conf file. Nodes are grouped by file name.",
+            "支持 YAML、JSON、TXT 和 WireGuard .conf，按文件名分组。"));
         desc.TextWrapping = TextWrapping.Wrap;
 
         var info = Stack(title, desc);
         info.Spacing = 4;
 
-        var choose = AsyncButton(T("Choose file…", "选择文件…"), ImportFileAsync, glyph: Icons.OpenFile);
+        var choose = AsyncButton(T("Choose file…", "选择文件…"), () => ImportFromTextSourceAsync(fromFile: true), glyph: Icons.OpenFile);
         choose.Height = 36;
         choose.MinWidth = 116;
         choose.VerticalAlignment = VerticalAlignment.Center;
@@ -505,14 +525,14 @@ internal sealed class WelcomeWindow : Window
     private UIElement BuildClipboardTab()
     {
         var title = Text(T("Read nodes from clipboard", "读取剪贴板中的节点"), 14.5, strong: true);
-        var desc = Caption(T("Detects share links, Base64 subscriptions, and Clash YAML.",
-            "自动识别分享链接、Base64 列表或 Clash YAML 片段。"));
+        var desc = Caption(T("Paste share links, Base64, YAML, JSON or WireGuard settings.",
+            "支持分享链接、Base64、YAML、JSON 和 WireGuard 配置。"));
         desc.TextWrapping = TextWrapping.Wrap;
 
         var info = Stack(title, desc);
         info.Spacing = 4;
 
-        var paste = AsyncButton(T("Read and import", "读取并导入"), ImportClipboardAsync, glyph: Icons.Paste);
+        var paste = AsyncButton(T("Read and import", "读取并导入"), () => ImportFromTextSourceAsync(fromFile: false), glyph: Icons.Paste);
         paste.Height = 36;
         paste.MinWidth = 120;
         paste.VerticalAlignment = VerticalAlignment.Center;
@@ -592,22 +612,7 @@ internal sealed class WelcomeWindow : Window
             : TF("Added {0} node.", "已添加 {0} 个节点。", 1));
     }
 
-    private Task ImportFileAsync() => ImportFromTextSourceAsync(async () =>
-    {
-        var picker = new FileOpenPicker(AppWindow.Id);
-        picker.FileTypeFilter.Add(".yaml");
-        picker.FileTypeFilter.Add(".yml");
-        picker.FileTypeFilter.Add(".txt");
-        if (await picker.PickSingleFileAsync() is not { } file)
-            return null;
-
-        return (await File.ReadAllTextAsync(file.Path), file.Path);
-    }, isFileImport: true, "Import nodes from file");
-
-    private Task ImportClipboardAsync() => ImportFromTextSourceAsync(async () =>
-        (await ClipboardTextAsync(), null), isFileImport: false, "Import nodes from clipboard");
-
-    private async Task ImportFromTextSourceAsync(Func<Task<(string Text, string? FilePath)?>> readInput, bool isFileImport, string operation)
+    private async Task ImportFromTextSourceAsync(bool fromFile)
     {
         if (_importingFileOrClipboard)
             return;
@@ -615,17 +620,17 @@ internal sealed class WelcomeWindow : Window
         _importingFileOrClipboard = true;
         try
         {
-            if (await readInput() is not { } input)
+            if (await NodeEditor.ReadImportInputAsync(this, fromFile) is not { } input)
                 return;
 
-            var (count, skipped, group) = await NodeEditor.ImportTextAsync(input.Text, input.FilePath, _closed ? null : _root.XamlRoot);
+            var (count, issue, group) = await NodeEditor.ImportTextAsync(input.Text, input.FilePath, _closed ? null : _root.XamlRoot);
             if (count == 0)
             {
                 if (_closed)
                     return;
                 var msg = T("No supported nodes were found.", "未找到可用节点。");
-                if (skipped > 0)
-                    msg += " " + i18N.TranslateFormat("Skipped {0} invalid or unsupported nodes.", skipped);
+                if (issue.Length > 0)
+                    msg += " " + issue;
                 SetStatus(StatusSeverity.Error, msg);
                 return;
             }
@@ -637,7 +642,7 @@ internal sealed class WelcomeWindow : Window
                 return;
 
             string message;
-            if (isFileImport)
+            if (fromFile)
             {
                 message = summary.Length > 0
                     ? TF("Imported {0} nodes from {1} ({2}).", "已从 {1} 导入 {0} 个节点（{2}）。", count, group, summary)
@@ -651,13 +656,13 @@ internal sealed class WelcomeWindow : Window
                     : TF("Imported {0} nodes.", "已导入 {0} 个节点。", count);
             }
 
-            if (skipped > 0)
-                message += " " + i18N.TranslateFormat("Skipped {0} invalid or unsupported nodes.", skipped);
+            if (issue.Length > 0)
+                message += " " + issue;
             SetStatus(StatusSeverity.Success, message);
         }
         catch (Exception e)
         {
-            Log.Warning(e, "{Operation} failed", operation);
+            Log.Warning(e, "{Operation} failed", fromFile ? "Import nodes from file" : "Import nodes from clipboard");
             if (!_closed)
                 SetStatus(StatusSeverity.Error, e.Message);
         }
@@ -741,59 +746,51 @@ internal sealed class WelcomeWindow : Window
             return false;
         }
 
+        var existing = SyncSubscriptionAgent();
+        if (_subscriptionAgent?.Validate() is { } error)
+        {
+            SetStatus(StatusSeverity.Error, error);
+            return false;
+        }
+        _subscriptionAgent?.SetEnabled(false);
         if (_linkBox != null)
             _linkBox.IsEnabled = false;
         if (_importSubButton != null)
             _importSubButton.IsEnabled = false;
         SetStatus(StatusSeverity.Info, T("Importing subscription…", "正在导入订阅…"));
-        Subscription? subscription = null;
-        var isNew = false;
         try
         {
-            subscription = Global.Settings.Subscription.FirstOrDefault(s => s.Link == uri.AbsoluteUri);
-            if (subscription == null)
-            {
-                var name = NodeGroupHelper.MakeUniqueGroupName(uri.Host);
-                subscription = new Subscription { Link = uri.AbsoluteUri, Remark = name, UpdateIntervalHours = 6 };
-                Global.Settings.Subscription.Add(subscription);
-                isNew = true;
-            }
-            var imported = await SubscriptionUtil.UpdateServerAsync(subscription);
-            if (isNew && imported == 0)
-            {
-                Global.Settings.Subscription.Remove(subscription);
-                if (!_closed)
-                    SetStatus(StatusSeverity.Error, T("No supported nodes were found.", "未找到可用节点。"));
-                return false;
-            }
+            var subscription = existing ?? new Subscription { Link = uri.AbsoluteUri, Remark = uri.Host, UpdateIntervalHours = 6 };
+            var issues = new NodeImportIssues();
+            var imported = await SubscriptionUtil.ImportAsync(subscription, _subscriptionAgent?.Value,
+                addOnSuccess: existing == null, prepareNew: servers => _closed
+                    ? Task.CompletedTask
+                    : NodeEditor.PromptImportCustomCoresAsync(_root.XamlRoot, servers, subscription), issues: issues);
             if (imported == 0)
             {
                 if (!_closed)
-                    SetStatus(StatusSeverity.Error, T("No supported nodes were found.", "未找到可用节点。"));
+                    SetStatus(StatusSeverity.Error, issues.Summary.Length > 0 ? issues.Summary : T("Check the subscription URL or try a different User-Agent.",
+                        "请检查订阅链接，或尝试其他 User-Agent。"));
                 return false;
             }
 
+            _loadedSubscription = (subscription, subscription.UserAgent);
             _nodesDirtyForDelayTest = true;
             var subServers = Global.Settings.Server
                 .Where(s => s.IsSub && NodeGroupHelper.GroupEquals(s.Group, subscription.Remark))
                 .ToArray();
-            if (isNew && !_closed)
-                await NodeEditor.PromptImportCustomCoresAsync(_root.XamlRoot, subServers, subscription);
             var summary = FormatProtocolSummary(subServers);
-            AppEvents.RaiseSubscriptionChanged();
             if (!_closed)
             {
-                SetStatus(StatusSeverity.Success, summary.Length > 0
+                var message = summary.Length > 0
                     ? TF("Imported {0} nodes ({1}: {2}).", "已导入 {0} 个节点（{1}：{2}）。", imported, subscription.Remark, summary)
-                    : TF("Imported {0} nodes ({1})", "已识别 {0} 个节点（{1}）", imported, subscription.Remark));
+                    : TF("Imported {0} nodes ({1})", "已识别 {0} 个节点（{1}）", imported, subscription.Remark);
+                SetStatus(StatusSeverity.Success, issues.Skipped > 0 ? message + " " + issues.Summary : message);
             }
-            await Configuration.SaveAsync();
             return true;
         }
         catch (Exception e)
         {
-            if (isNew && subscription != null)
-                Global.Settings.Subscription.Remove(subscription);
             Log.Warning(e, "Import subscription failed");
             if (!_closed)
                 SetStatus(StatusSeverity.Error, e.Message);
@@ -801,6 +798,7 @@ internal sealed class WelcomeWindow : Window
         }
         finally
         {
+            _subscriptionAgent?.SetEnabled(true);
             if (_linkBox != null)
                 _linkBox.IsEnabled = true;
             if (_importSubButton != null)
@@ -808,12 +806,27 @@ internal sealed class WelcomeWindow : Window
         }
     }
 
-    private static bool HasImportedSubscription(string link)
+    private Subscription? SyncSubscriptionAgent()
     {
-        if (!Uri.TryCreate(link, UriKind.Absolute, out var uri))
-            return false;
-        var subscription = Global.Settings.Subscription.FirstOrDefault(s => s.Link == uri.AbsoluteUri);
-        return subscription != null && Global.Settings.Server.Any(server => server.IsSub && NodeGroupHelper.GroupEquals(server.Group, subscription.Remark));
+        var current = Uri.TryCreate(_subscriptionUrl.Trim(), UriKind.Absolute, out var uri)
+            ? Global.Settings.Subscription.FirstOrDefault(s => s.Link == uri.AbsoluteUri)
+            : null;
+        // A different window may have edited this subscription while the wizard was open.
+        if (_loadedSubscription != (current, current?.UserAgent))
+        {
+            if (current != _loadedSubscription.Source || _subscriptionAgent?.Value == _loadedSubscription.UserAgent)
+                _subscriptionAgent?.Select(current?.UserAgent);
+            _loadedSubscription = (current, current?.UserAgent);
+        }
+        return current;
+    }
+
+    private bool HasImportedSubscription()
+    {
+        var subscription = SyncSubscriptionAgent();
+        return subscription != null && _subscriptionAgent?.Validate() == null &&
+            subscription.UserAgent == _subscriptionAgent?.Value &&
+            Global.Settings.Server.Any(server => server.IsSub && NodeGroupHelper.GroupEquals(server.Group, subscription.Remark));
     }
 
     private UIElement ProgramsStep()
@@ -1466,7 +1479,7 @@ internal sealed class WelcomeWindow : Window
             }
             var link = _subscriptionUrl.Trim();
             if (link.Length > 0 && (_sourceTab == ImportSourceTab.Subscription || Global.Settings.Server.Count == 0) &&
-                !HasImportedSubscription(link) && !await ImportSubscriptionAsync())
+                !HasImportedSubscription() && !await ImportSubscriptionAsync())
                 return;
             if (_closed)
                 return;

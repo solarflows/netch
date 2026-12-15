@@ -19,19 +19,27 @@ internal static class NodeEditor
 {
     private static bool _natDialogActive;
 
-    public static async Task<int> ImportClipboardAsync()
+    internal static async Task<(string Text, string? FilePath)?> ReadImportInputAsync(Window owner, bool fromFile)
     {
-        var result = await ImportTextAsync(await ClipboardTextAsync());
-        return result.Count;
+        if (!fromFile)
+            return (await ClipboardTextAsync(), null);
+
+        var picker = new FileOpenPicker(owner.AppWindow.Id);
+        foreach (var extension in new[] { ".yaml", ".yml", ".txt", ".json", ".conf" })
+            picker.FileTypeFilter.Add(extension);
+        if (await picker.PickSingleFileAsync() is not { } file)
+            return null;
+
+        return (await File.ReadAllTextAsync(file.Path), file.Path);
     }
 
-    internal static async Task<(int Count, int Skipped, string Group)> ImportTextAsync(string text, string? filePath = null, XamlRoot? root = null)
+    internal static async Task<(int Count, string Issue, string Group)> ImportTextAsync(string text, string? filePath = null, XamlRoot? root = null)
     {
-        var imported = ShareLink.ParseText(text, out var skipped);
+        var issues = new NodeImportIssues();
+        var (imported, group) = ShareLink.ParseImportCandidates(text, issues, filePath);
         if (imported.Count == 0)
-            return (0, skipped, Constants.DefaultGroup);
+            return (0, issues.Summary, group);
 
-        var group = NodeGroupHelper.ResolveImportGroupName(text, filePath);
         foreach (var server in imported)
         {
             server.Id = Guid.NewGuid().ToString("N");
@@ -40,6 +48,10 @@ internal static class NodeEditor
         }
         if (root != null)
             await PromptImportCustomCoresAsync(root, imported);
+
+        issues.FilterByCore(imported);
+        if (imported.Count == 0)
+            return (0, issues.Summary, Constants.DefaultGroup);
 
         var nodes = Global.Settings.Server;
         nodes.AddRange(imported);
@@ -53,7 +65,7 @@ internal static class NodeEditor
                 nodes.Remove(server);
             throw;
         }
-        return (imported.Count, skipped, group);
+        return (imported.Count, issues.Summary, group);
     }
 
     internal static async Task PromptImportCustomCoresAsync(XamlRoot? root, IReadOnlyList<Server> imported, Subscription? subscription = null)
@@ -179,11 +191,12 @@ internal static class NodeEditor
     {
         var link = Input(T("Subscription URL", "订阅链接"), existing?.Link);
         var name = Input(T("Name", "名称"), existing?.Remark);
-        var agent = Input("User-Agent", existing?.UserAgent);
+        var initialAgent = existing?.UserAgent;
+        var agent = new SubscriptionUserAgentPicker(initialAgent);
         var hours = Input(T("Auto-update interval (hours, 0 = manual)", "自动更新间隔（小时，0 为手动）"),
             (existing?.UpdateIntervalHours ?? 6).ToString());
         var enabled = new CheckBox { Content = T("Enabled", "启用"), IsChecked = existing?.Enable ?? true };
-        var subscription = existing ?? new Subscription();
+        var draft = new Subscription();
 
         var customCores = CustomCoreHelper.GetAll();
         ComboBox? subCoreBox = null;
@@ -205,7 +218,8 @@ internal static class NodeEditor
             subCoreBox.HorizontalAlignment = HorizontalAlignment.Stretch;
         }
 
-        var subFields = Stack(name, link, hours, agent);
+        var subFields = Stack(name, link, hours, agent.View);
+        subFields.Width = root?.Size.Width > 0 ? Math.Min(440, Math.Max(280, root.Size.Width - 110)) : 440;
         if (subCoreBox != null)
             subFields.Children.Add(subCoreBox);
         subFields.Children.Add(enabled);
@@ -219,29 +233,74 @@ internal static class NodeEditor
                 return T("Enter an HTTP or HTTPS subscription URL.", "请输入 HTTP 或 HTTPS 订阅链接。");
             if (!int.TryParse(hours.Text, out var interval) || interval is < 0 or > 8760)
                 return T("Enter an interval between 0 and 8760 hours.", "请输入 0 至 8760 小时。");
-            if (existing != null)
-                NodeGroupHelper.RenameGroup(existing.Remark, remark, isSubscription: true, out _);
-            else
-                subscription.Remark = remark;
-            subscription.Link = url.AbsoluteUri;
-            subscription.UserAgent = agent.Text.Trim();
-            subscription.UpdateIntervalHours = interval;
-            subscription.Enable = enabled.IsChecked == true;
+            if (agent.Validate() is { } error)
+                return error;
+            draft.Remark = remark;
+            draft.Link = url.AbsoluteUri;
+            draft.UserAgent = agent.Value;
+            draft.UpdateIntervalHours = interval;
+            draft.Enable = enabled.IsChecked == true;
             if (subCoreBox != null)
             {
                 var idx = subCoreBox.SelectedIndex;
-                subscription.CustomCoreId = idx > 0 && idx < subCoreOptions.Count ? subCoreOptions[idx].Id : null;
+                draft.CustomCoreId = idx > 0 && idx < subCoreOptions.Count ? subCoreOptions[idx].Id : null;
             }
             return null;
-        }))
+        }, contentMaxWidth: 520))
             return null;
 
-        if (existing == null)
+        var favorite = agent.NewFavorite;
+        var settings = Global.Settings;
+        var subscription = existing ?? draft;
+        Action? restoreLink = null;
+        var before = (subscription.Remark, subscription.UserAgent,
+            subscription.UpdateIntervalHours, subscription.Enable, subscription.CustomCoreId);
+        try
         {
-            Global.Settings.Subscription.Add(subscription);
-            await SubscriptionUtil.UpdateServerAsync(subscription);
+            await Configuration.ApplyChangeAsync(() =>
+            {
+                if (existing == null)
+                    settings.Subscription.Add(draft);
+                else
+                {
+                    // A wizard import can finish while this editor is open.
+                    before.UserAgent = existing.UserAgent;
+                    NodeGroupHelper.RenameGroup(existing.Remark, draft.Remark, isSubscription: true, out _);
+                    restoreLink = existing.ChangeLink(draft.Link);
+                    if (draft.UserAgent != initialAgent)
+                        existing.UserAgent = draft.UserAgent;
+                    existing.UpdateIntervalHours = draft.UpdateIntervalHours;
+                    existing.Enable = draft.Enable;
+                    existing.CustomCoreId = draft.CustomCoreId;
+                }
+                if (favorite != null)
+                    settings.CustomSubscriptionUserAgents.Add(favorite);
+            }, () =>
+            {
+                if (existing == null)
+                    settings.Subscription.Remove(draft);
+                else
+                {
+                    NodeGroupHelper.RenameGroup(existing.Remark, before.Remark, isSubscription: true, out _);
+                    restoreLink?.Invoke();
+                    (existing.Remark, existing.UserAgent, existing.UpdateIntervalHours,
+                        existing.Enable, existing.CustomCoreId) = before;
+                }
+                if (favorite != null)
+                    settings.CustomSubscriptionUserAgents.Remove(favorite);
+            });
         }
-        await Configuration.SaveAsync();
+        catch (Exception e)
+        {
+            await ShowAsync(root, T("Operation failed", "操作失败"), Text(e.Message));
+            return null;
+        }
+
+        if (existing == null && subscription.Enable)
+        {
+            await SubscriptionUtil.UpdateServerAsync(subscription);
+            await Configuration.SaveAsync();
+        }
         return subscription;
     }
 
@@ -443,6 +502,12 @@ internal static class NodeEditor
             Secret(T("Preshared key", "预共享密钥"), extra.WgPresharedKey, s => extra.WgPresharedKey = s);
             Field(T("Local IP / CIDR", "本地 IP / CIDR"), extra.WgInterfaceAddress, s => extra.WgInterfaceAddress = s);
             Field(T("Reserved bytes", "保留字节"), extra.WgReserved, s => extra.WgReserved = s);
+            if (extra.WgAllowedIPs != null)
+                Field(T("Allowed IPs", "允许的 IP 范围"), extra.WgAllowedIPs, s => extra.WgAllowedIPs = s);
+            if (extra.WgDns != null)
+                Field(T("Peer DNS", "节点 DNS"), extra.WgDns, s => extra.WgDns = s);
+            if (extra.WgPersistentKeepalive != null)
+                Number(T("Keepalive (seconds)", "保活间隔（秒）"), extra.WgPersistentKeepalive, n => extra.WgPersistentKeepalive = n, 0, 65535);
             Number("MTU", extra.WgMtu, n => extra.WgMtu = n, 1);
         }
 
@@ -450,7 +515,7 @@ internal static class NodeEditor
         switch (server)
         {
             case ShadowsocksRServer ssr:
-                Options(T("Encryption", "加密"), ssr.EncryptMethod, s => ssr.EncryptMethod = s, Constants.SsrEncryptMethods.ToArray());
+                EditableOptions(T("Encryption", "加密"), ssr.EncryptMethod, s => ssr.EncryptMethod = s, addToFields: true, Constants.SsrEncryptMethods.ToArray());
                 var ssrProtocol = EditableOptions(T("Protocol", "协议"), ssr.Protocol, s => ssr.Protocol = s, addToFields: false, Constants.SsrProtocols.ToArray());
                 var ssrProtocolParam = Field(T("Protocol parameter", "协议参数"), ssr.ProtocolParam, s => ssr.ProtocolParam = s, addToFields: false);
                 fields.Children.Add(TwoColumns(ssrProtocol, ssrProtocolParam, new GridLength(1, GridUnitType.Star), 10));
@@ -477,6 +542,8 @@ internal static class NodeEditor
                     extra.SsPluginOptions = s;
                     ServerEditorHelper.ResetShadowsocksTransport(server);
                 });
+                var ssHeaders = Field(T("WebSocket headers", "WebSocket 请求头"), extra.SsPluginHeaders,
+                    s => extra.SsPluginHeaders = s, multiline: true);
                 var ssAllowInsecure = GlobalBoolOptions(T("Allow insecure", "允许不安全连接"), server.AllowInsecure,
                     Global.Settings.V2RayConfig.CoreBasicItem.DefAllowInsecure, b => server.AllowInsecure = b);
                 Toggle("UDP over TCP", extra.Uot, b => extra.Uot = b);
@@ -484,6 +551,8 @@ internal static class NodeEditor
                 {
                     var selected = ssPlugin.SelectedItem as string ?? "";
                     Show(ssPluginOptions, selected.Length > 0);
+                    Show(ssHeaders, selected == "v2ray-plugin" && !ssPluginOptions.Text
+                        .Split(';', StringSplitOptions.TrimEntries).Contains("mode=quic"));
                     Show(ssAllowInsecure, selected == "v2ray-plugin");
                     ssPluginOptions.PlaceholderText = selected switch
                     {
@@ -492,6 +561,7 @@ internal static class NodeEditor
                         _ => ""
                     };
                 }
+                ssPluginOptions.TextChanged += (_, _) => RefreshSsPlugin();
                 ssPlugin.SelectionChanged += (_, _) =>
                 {
                     var selected = ssPlugin.SelectedItem as string ?? "";
@@ -589,11 +659,26 @@ internal static class NodeEditor
                 Toggle("UDP over TCP", extra.Uot, b => extra.Uot = b);
                 break;
             case EConfigType.HTTP:
-                Field(T("HTTP headers", "HTTP 请求头"), extra.HttpHeaders, s => extra.HttpHeaders = s, multiline: true);
+                Field(T("HTTP headers", "HTTP 请求头"), ProxyHeaders.ExpandLegacyLines(extra.HttpHeaders),
+                    s => extra.HttpHeaders = s, multiline: true);
                 break;
             case EConfigType.TUIC:
                 Options(T("Congestion control", "拥塞控制"), extra.CongestionControl, s => extra.CongestionControl = s, "bbr", "cubic", "new_reno");
-                Options(T("UDP relay mode", "UDP 转发模式"), extra.TuicUdpRelayMode, s => extra.TuicUdpRelayMode = s, Constants.TuicUdpRelayModes.ToArray());
+                var relay = Options(T("UDP relay mode", "UDP 转发模式"), extra.TuicUdpRelayMode, s => extra.TuicUdpRelayMode = s, Constants.TuicUdpRelayModes.ToArray());
+                if (extra.TuicUdpOverStream.HasValue)
+                {
+                    var stream = Toggle("UDP over Stream", extra.TuicUdpOverStream, enabled =>
+                    {
+                        extra.TuicUdpOverStream = enabled;
+                        if (enabled == true) extra.TuicUdpRelayMode = null;
+                        else extra.TuicUdpOverStreamVersion = null;
+                    });
+                    Show(relay, stream.IsChecked != true);
+                    stream.Checked += (_, _) => Show(relay, false);
+                    stream.Unchecked += (_, _) => Show(relay, true);
+                }
+                if (extra.TuicHeartbeatMs.HasValue)
+                    Number(T("Heartbeat (ms)", "心跳间隔（毫秒）"), extra.TuicHeartbeatMs, n => extra.TuicHeartbeatMs = n);
                 Toggle(T("Reduce RTT", "0-RTT 握手"), extra.TuicReduceRtt, b => extra.TuicReduceRtt = b);
                 Toggle(T("Disable SNI", "禁用 SNI"), extra.TuicDisableSni, b => extra.TuicDisableSni = b);
                 break;
@@ -665,7 +750,8 @@ internal static class NodeEditor
                 break;
             case EConfigType.MASQUE:
                 Field(T("URI template", "URI 模板"), extra.MasquePath, s => extra.MasquePath = s);
-                Field(T("HTTP headers", "HTTP 请求头"), extra.MasqueHeaders, s => extra.MasqueHeaders = s, multiline: true);
+                Field(T("HTTP headers", "HTTP 请求头"), ProxyHeaders.ExpandLegacyLines(extra.MasqueHeaders),
+                    s => extra.MasqueHeaders = s, multiline: true);
                 break;
             case EConfigType.ShadowTLS:
                 Options(T("Encryption", "加密"), extra.SsMethod, s => extra.SsMethod = s, Constants.SsCiphers.ToArray());
@@ -734,6 +820,10 @@ internal static class NodeEditor
                 RefreshTrustTunnel();
                 break;
             case EConfigType.Mieru:
+                var mieruProfile = Field(T("Profile name", "配置名称"), extra.MieruProfile, s => extra.MieruProfile = s, addToFields: false);
+                var mieruMtu = Number(T("MTU", "最大传输单元"), extra.MieruMtu is 0 ? null : extra.MieruMtu,
+                    n => extra.MieruMtu = n, 1280, 1500, addToFields: false);
+                fields.Children.Add(TwoColumns(mieruProfile, mieruMtu, new GridLength(1, GridUnitType.Star), 10));
                 var mieruTransport = OptionsCore(T("Transport", "传输"),
                     string.IsNullOrWhiteSpace(extra.MieruTransport) ? "TCP" : extra.MieruTransport.Trim().ToUpperInvariant(),
                     s => extra.MieruTransport = s, addToFields: false, Constants.MieruTransports.ToArray());
@@ -1167,6 +1257,13 @@ internal static class NodeEditor
                 break;
         }
 
+        if (extra.Udp.HasValue)
+            Toggle("UDP", extra.Udp, b => extra.Udp = b);
+        if (extra.TcpFastOpen.HasValue)
+            Toggle("TCP Fast Open", extra.TcpFastOpen, b => extra.TcpFastOpen = b);
+        if (extra.MultiPathTcp.HasValue)
+            Toggle("Multipath TCP", extra.MultiPathTcp, b => extra.MultiPathTcp = b);
+
         ComboBox? transportBox = null;
         ComboBox? muxBox = null;
         if (protocol is EConfigType.VLESS or EConfigType.VMess or EConfigType.Trojan)
@@ -1181,22 +1278,50 @@ internal static class NodeEditor
             var hostBox = Field(T("Request host", "请求主机"), server.RequestHost, s => server.RequestHost = s);
             var pathBox = Field(T("Path / service name", "路径 / 服务名"), server.Path, s => server.Path = s);
             var headerBox = Field(T("Header type", "伪装类型"), server.HeaderType, s => server.HeaderType = s);
+            var httpMethod = Field(T("HTTP method", "HTTP 方法"), extra.TcpHttpMethod, s => extra.TcpHttpMethod = s);
+            var httpPaths = Field(T("Additional HTTP paths", "其他 HTTP 路径"), extra.TcpHttpExtraPaths,
+                s => extra.TcpHttpExtraPaths = s, multiline: true);
+            var httpHeaders = Field(T("HTTP headers", "HTTP 请求头"), extra.TcpHttpHeaders,
+                s => extra.TcpHttpHeaders = s, multiline: true);
+            var grpcAgent = Field(T("gRPC User-Agent", "gRPC 用户代理"), extra.GrpcUserAgent, s => extra.GrpcUserAgent = s);
             if (protocol is EConfigType.VLESS or EConfigType.VMess)
                 muxBox = GlobalBoolOptions("Mux", server.MuxEnabled, Global.Settings.V2RayConfig.CoreBasicItem.MuxEnabled, b => server.MuxEnabled = b);
             var extraBox = Field(T("Transport extensions", "传输扩展"), server.Extra, s => server.Extra = s, multiline: true);
+            if (!string.IsNullOrEmpty(extra.PacketEncoding))
+                Options(T("UDP packet encoding", "UDP 封装"), extra.PacketEncoding, s => extra.PacketEncoding = s,
+                    "", "none", "packet", "xudp");
+            var wsHeaders = string.IsNullOrWhiteSpace(extra.WsHeaders) ? null :
+                Field(T("WebSocket headers", "WebSocket 请求头"), extra.WsHeaders, s => extra.WsHeaders = s, multiline: true);
+            var earlyData = extra.WsEarlyData == null ? null :
+                Number(T("Early data (bytes)", "早期数据（字节）"), extra.WsEarlyData, n => extra.WsEarlyData = n);
+            var earlyHeader = earlyData == null && string.IsNullOrEmpty(extra.WsEarlyDataHeader) ? null :
+                Field(T("Early data header", "早期数据请求头"), extra.WsEarlyDataHeader, s => extra.WsEarlyDataHeader = s);
+            var upgradeFastOpen = extra.WsUpgradeFastOpen == null ? null :
+                Toggle("HTTPUpgrade Fast Open", extra.WsUpgradeFastOpen, b => extra.WsUpgradeFastOpen = b);
             void RefreshTransport()
             {
                 var net = transportBox.SelectedItem as string ?? Constants.DefaultNetwork;
                 Show(hostBox, net is "tcp" or "ws" or "httpupgrade" or "xhttp" or "h2" or "quic" or "kcp" || !string.IsNullOrEmpty(server.RequestHost));
                 Show(pathBox, net is "tcp" or "ws" or "httpupgrade" or "xhttp" or "h2" or "grpc" or "kcp" or "quic" || !string.IsNullOrEmpty(server.Path));
                 Show(headerBox, net is "tcp" or "kcp" or "xhttp" or "grpc" or "quic" || !string.IsNullOrEmpty(server.HeaderType));
+                var tcpHttp = server is VMessServer && net == "tcp" &&
+                    headerBox.Text.Trim().Equals(Constants.TcpHeaderHttp, StringComparison.OrdinalIgnoreCase);
+                Show(httpMethod, tcpHttp);
+                Show(httpPaths, tcpHttp);
+                Show(httpHeaders, tcpHttp);
+                Show(grpcAgent, net == "grpc");
                 Show(extraBox, net == "xhttp" || !string.IsNullOrEmpty(server.Extra));
+                if (wsHeaders != null) Show(wsHeaders, net is "ws" or "httpupgrade");
+                if (earlyData != null) Show(earlyData, net is "ws" or "httpupgrade");
+                if (earlyHeader != null) Show(earlyHeader, net is "ws" or "httpupgrade");
+                if (upgradeFastOpen != null) Show(upgradeFastOpen, net == "httpupgrade");
             }
             transportBox.SelectionChanged += (_, _) => RefreshTransport();
+            headerBox.TextChanged += (_, _) => RefreshTransport();
             RefreshTransport();
         }
 
-        if (protocol is not (EConfigType.WireGuard or EConfigType.AmneziaWG or EConfigType.ShadowsocksR or EConfigType.SOCKS or EConfigType.Shadowsocks or EConfigType.SSH or EConfigType.Mieru or EConfigType.ShadowQUIC or EConfigType.ExternalCli or EConfigType.UrlTest or EConfigType.Shunt))
+        if (ServerEditorHelper.HasTlsEditor(protocol))
         {
             var initialSecurity = server.StreamSecurity == Constants.StreamSecurityReality
                 ? Constants.StreamSecurityReality
@@ -1256,6 +1381,7 @@ internal static class NodeEditor
             Grid? realityKeyRow = null;
             TextBox? spiderXBox = null;
             TextBox? mldsaBox = null;
+            CheckBox? hybrid = null;
             TextBox? echBox = null;
             ComboBox? echQueryBox = null;
             if (supportsReality)
@@ -1266,6 +1392,8 @@ internal static class NodeEditor
                 fields.Children.Add(realityKeyRow);
                 spiderXBox = Field("SpiderX", server.SpiderX, s => server.SpiderX = s);
                 mldsaBox = Field("ML-DSA-65", server.Mldsa65Verify, s => server.Mldsa65Verify = s);
+                if (extra.RealitySupportX25519Mlkem768.HasValue)
+                    hybrid = Toggle("X25519MLKEM768", extra.RealitySupportX25519Mlkem768, b => extra.RealitySupportX25519Mlkem768 = b);
                 echBox = Field("ECH", server.EchConfigList, s => server.EchConfigList = s);
                 echQueryBox = Options("ECH Force Query", server.EchForceQuery, s => server.EchForceQuery = s, Constants.EchForceQuerys.ToArray());
             }
@@ -1274,6 +1402,9 @@ internal static class NodeEditor
                 echBox = Field("ECH", server.EchConfigList, s => server.EchConfigList = s);
             }
 
+            var dynamicEch = server.EchEnabled ? Toggle(T("Dynamic ECH", "动态 ECH"), true, b => server.EchEnabled = b == true) : null;
+            var echName = dynamicEch == null ? null :
+                Field(T("ECH query name", "ECH 查询域名"), server.EchQueryServerName, s => server.EchQueryServerName = s);
             void RefreshSecurity()
             {
                 var sec = fixedTls ? Constants.StreamSecurity : (securityBox?.SelectedItem as string ?? Constants.None);
@@ -1292,13 +1423,21 @@ internal static class NodeEditor
                 if (realityKeyRow != null) Show(realityKeyRow, reality);
                 if (pubKeyBox != null) Show(pubKeyBox, reality);
                 if (shortIdBox != null) Show(shortIdBox, reality);
+                if (hybrid != null) Show(hybrid, reality);
                 if (spiderXBox != null) Show(spiderXBox, reality && (xhttp || !string.IsNullOrEmpty(server.SpiderX)));
                 if (mldsaBox != null) Show(mldsaBox, reality && (xhttp || !string.IsNullOrEmpty(server.Mldsa65Verify)));
-                if (echBox != null) Show(echBox, tlsOnly);
+                if (dynamicEch != null) Show(dynamicEch, tlsOnly);
+                if (echName != null) Show(echName, tlsOnly && dynamicEch?.IsChecked == true);
+                if (echBox != null) Show(echBox, tlsOnly && dynamicEch?.IsChecked != true);
                 if (echQueryBox != null) Show(echQueryBox, tlsOnly && (xhttp || !string.IsNullOrEmpty(server.EchForceQuery)));
                 if (vlessFlowBox != null) Show(vlessFlowBox, secure && net is "tcp" or "raw");
             }
 
+            if (dynamicEch != null)
+            {
+                dynamicEch.Checked += (_, _) => RefreshSecurity();
+                dynamicEch.Unchecked += (_, _) => RefreshSecurity();
+            }
             if (securityBox != null)
             {
                 securityBox.SelectionChanged += (_, _) => RefreshSecurity();
@@ -1424,24 +1563,21 @@ internal static class NodeEditor
         }, contentMaxWidth: 560))
             return false;
 
-        if (existing != null)
+        try
         {
-            var index = Global.Settings.Server.IndexOf(existing);
-            if (index < 0)
-            {
-                AppEvents.Notify(T("The node changed. Reopen the editor and try again.", "节点已变更，请重新打开编辑器。"), false);
-                return false;
-            }
-            Global.Settings.Server[index] = server;
+            await ServerEditorHelper.SaveNodeAsync(server, existing);
+            return true;
         }
-        else
+        catch (MessageException e)
         {
-            server.Group = Constants.DefaultGroup;
-            server.IsSub = false;
-            Global.Settings.Server.Add(server);
+            AppEvents.Notify(e.Message, false);
         }
-        await Configuration.SaveAsync();
-        return true;
+        catch (Exception e)
+        {
+            Log.Warning(e, "Could not save node");
+            await ShowAsync(root, T("Operation failed", "操作失败"), Text(e.Message));
+        }
+        return false;
     }
 
     public static async Task ShareAsync(XamlRoot? root, Server server, bool qr)

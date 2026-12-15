@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 using Microsoft.Windows.Storage.Pickers;
+using Netch.App.Dialogs;
 using Netch.App.Helpers;
 using Netch.App.Services;
 using Netch.Controllers;
@@ -66,7 +67,8 @@ public sealed partial class SettingsPage : Page
 
         var heading = Stack(Text(T("Settings", "设置"), 24, true), _settingsError);
         heading.Spacing = 0;
-        Content = Ui.Page(Body(heading, TwoColumns(_categories, _pane, new GridLength(165))));
+        var categoryWidth = i18N.LangCode is "zh-CN" or "zh-TW" ? 165 : 224;
+        Content = Ui.Page(Body(heading, TwoColumns(_categories, _pane, new GridLength(categoryWidth))));
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -165,10 +167,11 @@ public sealed partial class SettingsPage : Page
         var lan = SettingToggle(settings.LocalAddress, b => b ? "0.0.0.0" : "127.0.0.1", address => settings.LocalAddress = address);
 
         static string ProbeSummary(Setting setting) =>
-            $"{ProbeModeLabel(setting.DelayTestMode)} · {setting.DelayTestTimeout} ms · {EndpointPresetHelper.FormatStunEndpoint(setting.STUN_Server, setting.STUN_Server_Port)}";
+            $"{Format.ProbeModeLabel(setting.DelayTestMode)} · {setting.DelayTestTimeout} ms · {EndpointPresetHelper.FormatStunEndpoint(setting.STUN_Server, setting.STUN_Server_Port)}";
         var probeSummary = SummaryText(ProbeSummary(settings));
         var webProxySummary = SummaryText(TF("Port {0}", "端口 {0}", settings.WebProxy.PacPort));
         var dnsSummary = SummaryText(settings.OutboundDNS, mono: true);
+        var agentSummary = SummaryText(SubscriptionUserAgentPicker.DefaultName());
 
         return Stack(
             Group(T("Local proxy", "本地代理"),
@@ -189,7 +192,108 @@ public sealed partial class SettingsPage : Page
                 {
                     await EditDnsAsync();
                     dnsSummary.Text = settings.OutboundDNS;
-                }, T("AioDNS · Outbound DNS", "AioDNS · 出站 DNS"))));
+                }, T("AioDNS · Outbound DNS", "AioDNS · 出站 DNS"))),
+            Group(T("Subscriptions", "订阅"),
+                ActionSettingRow(Icons.Link, T("Subscription User-Agent", "订阅 User-Agent"), agentSummary, async () =>
+                {
+                    await EditSubscriptionUserAgentsAsync();
+                    agentSummary.Text = SubscriptionUserAgentPicker.DefaultName();
+                })));
+    }
+
+    private async Task EditSubscriptionUserAgentsAsync()
+    {
+        var settings = Global.Settings;
+        var previous = settings.SubscriptionUserAgent;
+        var original = settings.CustomSubscriptionUserAgents;
+        var favorites = original.ToList();
+        var picker = new SubscriptionUserAgentPicker(previous, global: true);
+        var rows = Stack();
+        var name = Input(T("Name", "名称"));
+        var value = Input("User-Agent");
+        value.PlaceholderText = "MyClient/1.0";
+        var edit = Stack(name, value);
+        var list = Stack();
+        var error = Caption("");
+        error.Style = Resource<Style>("NetchErrorText");
+        error.TextWrapping = TextWrapping.Wrap;
+        int? editing = null;
+
+        void ShowList()
+        {
+            editing = null;
+            edit.Visibility = Visibility.Collapsed;
+            list.Visibility = Visibility.Visible;
+            rows.Children.Clear();
+            foreach (var (index, item) in favorites.Index())
+            {
+                var change = IconButton(Icons.Edit, T("Edit", "编辑") + " " + item.Name, () => BeginEdit(index));
+                var remove = IconButton(Icons.Delete, T("Delete", "删除") + " " + item.Name, () =>
+                {
+                    favorites.RemoveAt(index);
+                    picker.RefreshFavorites(favorites);
+                    ShowList();
+                });
+                var detail = Stack(Text(item.Name), Caption(item.Value));
+                detail.Spacing = 1;
+                ToolTipService.SetToolTip(detail, item.Value);
+                rows.Children.Add(Split(detail, Row(change, remove)));
+            }
+        }
+
+        void BeginEdit(int index)
+        {
+            editing = index;
+            var item = favorites.ElementAtOrDefault(index);
+            name.Text = item?.Name ?? "";
+            value.Text = item?.Value ?? "";
+            error.Visibility = Visibility.Collapsed;
+            list.Visibility = Visibility.Collapsed;
+            edit.Visibility = Visibility.Visible;
+            name.Focus(FocusState.Programmatic);
+        }
+
+        string? ApplyFavorite()
+        {
+            if (editing is not int index)
+                return null;
+            var entry = new NamedUserAgent(name.Text.Trim(), value.Text.Trim());
+            if (SubscriptionUserAgentPicker.ValidateFavorite(entry, favorites.Where((_, i) => i != index)) is { } message)
+                return message;
+            if (index == favorites.Count)
+                favorites.Add(entry);
+            else
+                favorites[index] = entry;
+            // Keep the selected value even when its former shortcut was changed or removed.
+            picker.RefreshFavorites(favorites);
+            ShowList();
+            return null;
+        }
+
+        var add = Button(T("Add", "添加"), () => BeginEdit(favorites.Count), glyph: Icons.Add);
+        list.Children.Add(Split(Text(T("Favorite User-Agents", "常用 User-Agent"), strong: true), add));
+        list.Children.Add(rows);
+        edit.Children.Add(error);
+        edit.Children.Add(Row(Button(T("Apply", "应用"), () =>
+        {
+            if (ApplyFavorite() is { } message)
+            {
+                error.Text = message;
+                error.Visibility = Visibility.Visible;
+            }
+        }), Button(T("Cancel", "取消"), ShowList)));
+        ShowList();
+
+        var editor = Stack(picker.View, list, edit);
+        editor.Width = XamlRoot?.Size.Width > 0 ? Math.Min(440, Math.Max(280, XamlRoot.Size.Width - 110)) : 440;
+        if (!await ShowAsync(XamlRoot, T("Subscription User-Agent", "订阅 User-Agent"), editor, T("Save", "保存"),
+                () => ApplyFavorite() ?? picker.Validate(), contentMaxWidth: 520))
+            return;
+
+        var next = picker.Value == SubscriptionUserAgents.Chrome ? "" : picker.Value;
+        await SaveSettingAsync(
+            () => (settings.SubscriptionUserAgent, settings.CustomSubscriptionUserAgents) = (next, favorites),
+            () => (settings.SubscriptionUserAgent, settings.CustomSubscriptionUserAgents) = (previous, original));
     }
 
     private StackPanel CoresPane()
@@ -755,7 +859,7 @@ public sealed partial class SettingsPage : Page
     private StackPanel UpdatesPane()
     {
         var settings = Global.Settings;
-        var channels = new[] { T("Direct", "直连"), T("Current proxy", "通过当前代理"), T("GitHub mirror", "GitHub 镜像") };
+        var channels = new[] { "GitHub", T("Current proxy", "通过当前代理"), T("GitHub mirror", "GitHub 镜像"), T("Automatic", "自动") };
         var channel = Choice(T("Download channel", "下载通道"), channels, (int)settings.DownloadChannel);
 
         var mirrorChoice = new ComboBox
@@ -778,14 +882,6 @@ public sealed partial class SettingsPage : Page
         var syncingMirrors = false;
         var mirrorBusy = false;
 
-        ComboBoxItem? FindMirrorItem(string? value)
-        {
-            if (string.IsNullOrWhiteSpace(value))
-                return null;
-            return mirrorChoice.Items.OfType<ComboBoxItem>()
-                .FirstOrDefault(item => item.Tag is string tag && string.Equals(tag, value, StringComparison.OrdinalIgnoreCase));
-        }
-
         void RefreshDeleteButton()
         {
             var selected = mirrorChoice.SelectedItem is ComboBoxItem { Tag: string value } ? value : settings.GitHubMirror;
@@ -800,58 +896,10 @@ public sealed partial class SettingsPage : Page
             var normalizedPreferred = GitHubRateLimitPolicy.TryNormalizeHttpsUrl(preferredSelection, out var norm)
                 ? norm
                 : string.Empty;
-            var options = EndpointPresetHelper.BuildOptions(
-                Constants.GitHubMirrorPresets,
-                settings.CustomGitHubMirrors,
-                normalizedPreferred);
-            var target = options.FirstOrDefault(o => string.Equals(o, normalizedPreferred, StringComparison.OrdinalIgnoreCase))
-                ?? options.FirstOrDefault()
-                ?? string.Empty;
-
             syncingMirrors = true;
             try
             {
-                // Detach selected visual content before clearing items so WinUI never hits stale parent errors.
-                mirrorChoice.SelectedIndex = -1;
-                mirrorChoice.Items.Clear();
-
-                foreach (var option in options)
-                {
-                    if (EndpointPresetHelper.IsCustomValue(settings.CustomGitHubMirrors, Constants.GitHubMirrorPresets, option))
-                    {
-                        var textBlock = Text(option);
-                        textBlock.FontFamily = new FontFamily("Consolas");
-                        mirrorChoice.Items.Add(new ComboBoxItem
-                        {
-                            Tag = option,
-                            Content = Split(textBlock, Pill(T("Custom", "自定义")), 8),
-                            HorizontalContentAlignment = HorizontalAlignment.Stretch
-                        });
-                    }
-                    else
-                    {
-                        mirrorChoice.Items.Add(new ComboBoxItem
-                        {
-                            Tag = option,
-                            Content = option,
-                            FontFamily = new FontFamily("Consolas")
-                        });
-                    }
-                }
-
-                mirrorChoice.Items.Add(new ComboBoxItem
-                {
-                    Tag = AddCustomSentinel,
-                    Content = IconContent(Icons.Add, T("Add custom…", "添加自定义…"), iconSize: 12, spacing: 6),
-                    Foreground = Resource<Brush>("AccentTextFillColorPrimaryBrush"),
-                    FontFamily = FontFamily.XamlAutoFontFamily,
-                    BorderThickness = new Thickness(0, 1, 0, 0),
-                    BorderBrush = Resource<Brush>("CardStrokeColorDefaultBrush"),
-                    Margin = new Thickness(0, 2, 0, 0)
-                });
-
-                mirrorChoice.SelectedItem = FindMirrorItem(target)
-                    ?? mirrorChoice.Items.OfType<ComboBoxItem>().FirstOrDefault(i => i.Tag is string);
+                RebuildPresetItems(mirrorChoice, Constants.GitHubMirrorPresets, settings.CustomGitHubMirrors, normalizedPreferred);
                 RefreshDeleteButton();
             }
             finally
@@ -915,7 +963,6 @@ public sealed partial class SettingsPage : Page
                 if (await SaveSettingAsync(
                     () =>
                     {
-                        settings.DownloadChannel = DownloadChannel.GitHubMirror;
                         settings.GitHubMirror = normalized;
                         settings.CustomGitHubMirrors = nextCustom;
                     },
@@ -969,7 +1016,7 @@ public sealed partial class SettingsPage : Page
         };
         var (mirrorRow, setMirrorVisible) = OptionalRow(
             SettingRow(Icons.Link, T("HTTPS mirror prefix", "HTTPS 镜像前缀"), mirrorContainer));
-        setMirrorVisible(settings.DownloadChannel == DownloadChannel.GitHubMirror);
+        setMirrorVisible(settings.DownloadChannel is DownloadChannel.GitHubMirror or DownloadChannel.Auto);
         RebuildMirrorItems(settings.GitHubMirror);
 
         async Task SelectMirrorAsync()
@@ -985,7 +1032,7 @@ public sealed partial class SettingsPage : Page
                 syncingMirrors = true;
                 try
                 {
-                    mirrorChoice.SelectedItem = FindMirrorItem(settings.GitHubMirror)
+                    mirrorChoice.SelectedItem = FindPresetItem(mirrorChoice, settings.GitHubMirror)
                         ?? mirrorChoice.Items.OfType<ComboBoxItem>().FirstOrDefault(i => i.Tag is string);
                     RefreshDeleteButton();
                 }
@@ -1001,7 +1048,7 @@ public sealed partial class SettingsPage : Page
                 return;
 
             SetErrorOpen(false);
-            if (settings.DownloadChannel == DownloadChannel.GitHubMirror &&
+            if (settings.DownloadChannel is DownloadChannel.GitHubMirror or DownloadChannel.Auto &&
                 string.Equals(settings.GitHubMirror, selectedMirror, StringComparison.OrdinalIgnoreCase))
             {
                 RefreshDeleteButton();
@@ -1014,13 +1061,13 @@ public sealed partial class SettingsPage : Page
             try
             {
                 await SaveSettingAsync(
-                    () => (settings.DownloadChannel, settings.GitHubMirror) = (DownloadChannel.GitHubMirror, selectedMirror),
+                    () => settings.GitHubMirror = selectedMirror,
                     () => (settings.DownloadChannel, settings.GitHubMirror) = previous);
             }
             finally
             {
                 channel.SelectedIndex = (int)settings.DownloadChannel;
-                setMirrorVisible(settings.DownloadChannel == DownloadChannel.GitHubMirror);
+                setMirrorVisible(settings.DownloadChannel is DownloadChannel.GitHubMirror or DownloadChannel.Auto);
                 RebuildMirrorItems(settings.GitHubMirror);
                 SetMirrorControlsEnabled(true);
                 mirrorBusy = false;
@@ -1076,12 +1123,12 @@ public sealed partial class SettingsPage : Page
 
             var selected = (DownloadChannel)channel.SelectedIndex;
             SetErrorOpen(false);
-            if (selected != DownloadChannel.GitHubMirror && inlineRow.Visibility == Visibility.Visible)
+            if (inlineRow.Visibility == Visibility.Visible)
                 CancelInline();
-            setMirrorVisible(selected == DownloadChannel.GitHubMirror);
+            setMirrorVisible(selected is DownloadChannel.GitHubMirror or DownloadChannel.Auto);
 
             var nextMirror = settings.GitHubMirror;
-            if (selected == DownloadChannel.GitHubMirror &&
+            if (selected is DownloadChannel.GitHubMirror or DownloadChannel.Auto &&
                 !GitHubRateLimitPolicy.TryNormalizeHttpsUrl(settings.GitHubMirror, out nextMirror))
             {
                 nextMirror = Constants.GitHubMirrorPresets[0];
@@ -1109,7 +1156,7 @@ public sealed partial class SettingsPage : Page
             finally
             {
                 channel.SelectedIndex = (int)settings.DownloadChannel;
-                setMirrorVisible(settings.DownloadChannel == DownloadChannel.GitHubMirror);
+                setMirrorVisible(settings.DownloadChannel is DownloadChannel.GitHubMirror or DownloadChannel.Auto);
                 RebuildMirrorItems(settings.GitHubMirror);
                 SetMirrorControlsEnabled(true);
                 mirrorBusy = false;
@@ -1139,9 +1186,16 @@ public sealed partial class SettingsPage : Page
                 settings.CheckUpdateWhenOpened = hours > 0;
             });
 
+        var prereleases = SettingToggle(settings.CheckBetaUpdate, v => settings.CheckBetaUpdate = v);
+        var appOnly = T("Only Netch can receive prereleases. Cores always use stable versions.",
+            "仅 Netch 程序可接收预发布版本，核心始终使用正式版。");
+        ToolTipService.SetToolTip(prereleases, appOnly);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(prereleases, appOnly);
+
         return Stack(
             Group(T("Download channel", "下载通道"),
-                SettingRow(Icons.Download, T("Download channel", "下载通道"), channel),
+                SettingRow(Icons.Download, T("Download channel", "下载通道"), channel,
+                    T("Automatic tries GitHub first, then the selected mirror.", "自动模式先用 GitHub，下载失败时通过所选镜像重试一次。")),
                 mirrorRow),
             Group(T("Automatic checks", "自动检查"),
                 SettingRow(Icons.Refresh, T("Automatic update checks", "自动检查更新"),
@@ -1150,7 +1204,7 @@ public sealed partial class SettingsPage : Page
                 SettingRow(Icons.Cloud, T("Update subscriptions at launch", "打开时自动更新订阅"),
                     SettingToggle(settings.UpdateServersWhenOpened, v => settings.UpdateServersWhenOpened = v)),
                 SettingRow(Icons.PreRelease, T("Include prereleases", "包含预发布版本"),
-                    SettingToggle(settings.CheckBetaUpdate, v => settings.CheckBetaUpdate = v))));
+                    prereleases)));
     }
 
     private StackPanel MaintenancePane()
@@ -1447,14 +1501,51 @@ public sealed partial class SettingsPage : Page
         _settingsError.Margin = open ? new Thickness(0, 8, 0, 0) : new Thickness(0);
     }
 
-    private static string ProbeModeLabel(DelayTestMode mode) => mode switch
+    private static ComboBoxItem? FindPresetItem(ComboBox box, string? value) =>
+        box.Items.OfType<ComboBoxItem>()
+            .FirstOrDefault(item => item.Tag is string tag && EndpointPresetHelper.SameValue(tag, value));
+
+    private static string RebuildPresetItems(ComboBox box, IReadOnlyList<string> presets, IReadOnlyList<string> customItems, string? selection)
     {
-        DelayTestMode.Hybrid => T("Smart hybrid", "智能混合"),
-        DelayTestMode.UrlTest => "URL-Test",
-        DelayTestMode.TCPing => "TCPing",
-        DelayTestMode.ICMPing => "ICMPing",
-        _ => T("Smart hybrid", "智能混合")
-    };
+        var options = EndpointPresetHelper.BuildOptions(presets, customItems, selection);
+        // Detach selected visual content before clearing items so WinUI never hits stale parent errors.
+        box.SelectedIndex = -1;
+        box.Items.Clear();
+
+        foreach (var option in options)
+        {
+            var item = new ComboBoxItem { Tag = option };
+            if (EndpointPresetHelper.IsCustomValue(customItems, presets, option))
+            {
+                var textBlock = Text(option);
+                textBlock.FontFamily = new FontFamily("Consolas");
+                item.Content = Split(textBlock, Pill(T("Custom", "自定义")), 8);
+                item.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            }
+            else
+            {
+                item.Content = option;
+                item.FontFamily = new FontFamily("Consolas");
+            }
+            box.Items.Add(item);
+        }
+
+        box.Items.Add(new ComboBoxItem
+        {
+            Tag = AddCustomSentinel,
+            Content = IconContent(Icons.Add, T("Add custom…", "添加自定义…"), iconSize: 12, spacing: 6),
+            Foreground = Resource<Brush>("AccentTextFillColorPrimaryBrush"),
+            FontFamily = FontFamily.XamlAutoFontFamily,
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            BorderBrush = Resource<Brush>("CardStrokeColorDefaultBrush"),
+            Margin = new Thickness(0, 2, 0, 0)
+        });
+
+        var selected = FindPresetItem(box, selection?.Trim())
+            ?? box.Items.OfType<ComboBoxItem>().FirstOrDefault(i => i.Tag is string);
+        box.SelectedItem = selected;
+        return selected?.Tag as string ?? string.Empty;
+    }
 
     private (UIElement Control, Func<string> GetValue, Func<List<string>> GetCustomItems, Func<string?> CommitPendingInput) CustomizableChoice(
         string label,
@@ -1467,7 +1558,7 @@ public sealed partial class SettingsPage : Page
         var workingCustom = customItems.ToList();
         var initialTrimmed = (initialValue ?? string.Empty).Trim();
         if (initialTrimmed.Length > 0 &&
-            !presets.Any(p => string.Equals(p.Trim(), initialTrimmed, StringComparison.OrdinalIgnoreCase)))
+            !presets.Any(p => EndpointPresetHelper.SameValue(p.Trim(), initialTrimmed)))
         {
             var (valid, normalized, _) = validate(initialTrimmed);
             if (valid && normalized.Length > 0)
@@ -1509,10 +1600,6 @@ public sealed partial class SettingsPage : Page
         var selectedValue = string.Empty;
         var syncing = false;
 
-        ComboBoxItem? FindItem(string value) =>
-            box.Items.OfType<ComboBoxItem>()
-                .FirstOrDefault(item => item.Tag is string tag && string.Equals(tag, value, StringComparison.OrdinalIgnoreCase));
-
         void RefreshDeleteButton()
         {
             deleteBtn.Visibility = EndpointPresetHelper.IsCustomValue(workingCustom, presets, selectedValue)
@@ -1522,57 +1609,10 @@ public sealed partial class SettingsPage : Page
 
         void RebuildItems(string? targetSelection)
         {
-            var options = EndpointPresetHelper.BuildOptions(presets, workingCustom, targetSelection);
-            var target = options.FirstOrDefault(o => string.Equals(o, targetSelection?.Trim(), StringComparison.OrdinalIgnoreCase))
-                ?? options.FirstOrDefault()
-                ?? string.Empty;
-
             syncing = true;
             try
             {
-                // Detach selected visual content before clearing items so WinUI never hits stale parent errors.
-                box.SelectedIndex = -1;
-                box.Items.Clear();
-
-                foreach (var option in options)
-                {
-                    if (EndpointPresetHelper.IsCustomValue(workingCustom, presets, option))
-                    {
-                        var textBlock = Text(option);
-                        textBlock.FontFamily = new FontFamily("Consolas");
-                        box.Items.Add(new ComboBoxItem
-                        {
-                            Tag = option,
-                            Content = Split(textBlock, Pill(T("Custom", "自定义")), 8),
-                            HorizontalContentAlignment = HorizontalAlignment.Stretch
-                        });
-                    }
-                    else
-                    {
-                        box.Items.Add(new ComboBoxItem
-                        {
-                            Tag = option,
-                            Content = option,
-                            FontFamily = new FontFamily("Consolas")
-                        });
-                    }
-                }
-
-                box.Items.Add(new ComboBoxItem
-                {
-                    Tag = AddCustomSentinel,
-                    Content = IconContent(Icons.Add, T("Add custom…", "添加自定义…"), iconSize: 12, spacing: 6),
-                    Foreground = Resource<Brush>("AccentTextFillColorPrimaryBrush"),
-                    FontFamily = FontFamily.XamlAutoFontFamily,
-                    BorderThickness = new Thickness(0, 1, 0, 0),
-                    BorderBrush = Resource<Brush>("CardStrokeColorDefaultBrush"),
-                    Margin = new Thickness(0, 2, 0, 0)
-                });
-
-                var selectedItem = FindItem(target)
-                    ?? box.Items.OfType<ComboBoxItem>().FirstOrDefault(i => i.Tag is string);
-                box.SelectedItem = selectedItem;
-                selectedValue = selectedItem?.Tag as string ?? string.Empty;
+                selectedValue = RebuildPresetItems(box, presets, workingCustom, targetSelection);
                 RefreshDeleteButton();
             }
             finally
@@ -1677,7 +1717,7 @@ public sealed partial class SettingsPage : Page
                 if (ReferenceEquals(tag, AddCustomSentinel))
                 {
                     syncing = true;
-                    try { box.SelectedItem = FindItem(selectedValue); }
+                    try { box.SelectedItem = FindPresetItem(box, selectedValue); }
                     finally { syncing = false; }
                     EnterInlineMode();
                 }
@@ -1712,22 +1752,18 @@ public sealed partial class SettingsPage : Page
     {
         var s = Global.Settings;
         var stunPresets = Socks5ServerTestUtils.GetStunPresetEndpoints();
-        var method = Choice(
-            T("Latency test", "测速方式"),
-            [
-                T("Smart hybrid (recommended)", "智能混合（推荐）"),
-                T("Real connection (URL-Test)", "真连接测速（URL-Test）"),
-                "TCPing",
-                "ICMPing"
-            ],
-            Enum.IsDefined(s.DelayTestMode) ? (int)s.DelayTestMode : 0);
-        method.Header = T("Latency test", "测速方式");
+        var modes = Enum.GetValues<DelayTestMode>();
+        var methodLabel = T("Default test method", "默认测速方式");
+        var method = Choice(methodLabel, modes.Select(mode => Format.ProbeModeLabel(mode, descriptive: true)),
+            Math.Max(0, Array.IndexOf(modes, s.DelayTestMode)));
+        method.Header = methodLabel;
         method.HorizontalAlignment = HorizontalAlignment.Stretch;
+        DelayTestMode SelectedMode() => modes[Math.Max(0, method.SelectedIndex)];
+        bool NeedsUrl() => SelectedMode() is DelayTestMode.Hybrid or DelayTestMode.UrlTest;
 
         static (bool Valid, string Normalized, string? Error) ValidateTestUrl(string raw)
         {
-            if (Uri.TryCreate(raw, UriKind.Absolute, out var parsed) &&
-                (parsed.Scheme == Uri.UriSchemeHttp || parsed.Scheme == Uri.UriSchemeHttps))
+            if (DelayTestHelper.ParseTestUrl(raw) != null)
                 return (true, raw, null);
             return (false, string.Empty, T("Enter a valid HTTP or HTTPS test URL.", "请输入有效的 HTTP 或 HTTPS 测速 URL。"));
         }
@@ -1763,8 +1799,7 @@ public sealed partial class SettingsPage : Page
 
         void SyncMethodVisibility()
         {
-            var needsUrl = method.SelectedIndex is 0 or 1;
-            var vis = needsUrl ? Visibility.Visible : Visibility.Collapsed;
+            var vis = NeedsUrl() ? Visibility.Visible : Visibility.Collapsed;
             urlChoice.Control.Visibility = vis;
             steady.Visibility = vis;
         }
@@ -1777,15 +1812,12 @@ public sealed partial class SettingsPage : Page
         if (await ShowAsync(XamlRoot, T("Latency test · STUN", "测速方式 · STUN"),
             editor, T("Save", "保存"), () =>
         {
-            var needsUrl = method.SelectedIndex is 0 or 1;
-            if (needsUrl)
+            if (NeedsUrl())
             {
                 if (urlChoice.CommitPendingInput() is { } urlErr)
                     return urlErr;
-                var rawUrl = urlChoice.GetValue();
-                if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out var parsedUrl) ||
-                    (parsedUrl.Scheme != Uri.UriSchemeHttp && parsedUrl.Scheme != Uri.UriSchemeHttps))
-                    return T("Enter a valid HTTP or HTTPS test URL.", "请输入有效的 HTTP 或 HTTPS 测速 URL。");
+                if (ValidateTestUrl(urlChoice.GetValue()).Error is { } error)
+                    return error;
             }
             if (!int.TryParse(timeout.Text.Trim(), out var timeoutMs) ||
                 timeoutMs < Constants.MinDelayTestTimeout || timeoutMs > Constants.MaxDelayTestTimeout)
@@ -1796,13 +1828,11 @@ public sealed partial class SettingsPage : Page
                 return T("Enter 0 for manual testing, or an interval between 10 and 86400 seconds.", "请输入 0（仅手动）或 10 至 86400 秒之间的间隔。");
             if (stunChoice.CommitPendingInput() is { } stunErr)
                 return stunErr;
-            if (!EndpointPresetHelper.TryParseStunEndpoint(stunChoice.GetValue(), out _, out _))
-                return T("Enter a valid STUN server (host or host:port).", "请输入有效的 STUN 服务器（主机或 主机:端口）。");
-            return null;
+            return ValidateStun(stunChoice.GetValue()).Error;
         }, contentMaxWidth: 520))
         {
-            var nextMode = (DelayTestMode)Math.Clamp(method.SelectedIndex, 0, 3);
-            var needsUrl = nextMode is DelayTestMode.Hybrid or DelayTestMode.UrlTest;
+            var nextMode = SelectedMode();
+            var needsUrl = NeedsUrl();
             var nextUrl = needsUrl ? urlChoice.GetValue() : s.DelayTestUrl;
             var nextCustomUrls = urlChoice.GetCustomItems();
             if (needsUrl)
@@ -1903,11 +1933,14 @@ public sealed partial class SettingsPage : Page
                 "请输入有效的上游 DNS 地址（支持 udp://、tcp://、tls://、https://）。"));
         }
 
-        static (bool Valid, string Normalized, string? Error) ValidateOutboundIp(string raw)
+        static (bool Valid, string Normalized, string? Error) ValidateOutboundEndpoint(string raw)
         {
-            if (DnsEndpoint.TryParseStrictIpAddress(raw, out var ip))
-                return (true, ip.ToString(), null);
-            return (false, string.Empty, T("Enter a valid IPv4 or IPv6 address.", "请输入有效的 IPv4 或 IPv6 地址。"));
+            if (DnsEndpoint.NormalizeOutbound(raw) is { } endpoint)
+                return (true, endpoint, null);
+
+            return (false, string.Empty, T(
+                "Enter a DNS IP with an optional port and UDP, TCP, TLS, or HTTPS transport, such as tls://1.1.1.1:853.",
+                "请输入 DNS IP，可指定端口，支持 UDP、TCP、TLS 或 HTTPS，例如 tls://1.1.1.1:853。"));
         }
 
         var chinaChoice = CustomizableChoice(
@@ -1930,7 +1963,7 @@ public sealed partial class SettingsPage : Page
             settings.CustomOutboundDns,
             settings.OutboundDNS,
             "223.5.5.5",
-            ValidateOutboundIp);
+            ValidateOutboundEndpoint);
 
         var editor = Stack(chinaChoice.Control, otherChoice.Control, outboundChoice.Control);
         editor.Width = XamlRoot?.Size.Width > 0 ? Math.Min(440, Math.Max(320, XamlRoot.Size.Width - 110)) : 440;
@@ -1945,22 +1978,21 @@ public sealed partial class SettingsPage : Page
                 return outboundErr;
             if (!DnsEndpoint.TryParse(chinaChoice.GetValue(), out _) ||
                 !DnsEndpoint.TryParse(otherChoice.GetValue(), out _) ||
-                !DnsEndpoint.TryParseStrictIpAddress(outboundChoice.GetValue(), out _))
+                DnsEndpoint.NormalizeOutbound(outboundChoice.GetValue()) is null)
             {
-                return T("Enter valid upstream DNS endpoints (udp://, tcp://, tls://, or https://) and an outbound DNS IP.",
-                    "请输入有效的上游 DNS 地址（支持 udp://、tcp://、tls://、https://）和出站 DNS IP。");
+                return T("Enter valid upstream DNS endpoints (udp://, tcp://, tls://, or https://) and an outbound DNS endpoint.",
+                    "请输入有效的上游 DNS 地址（支持 udp://、tcp://、tls://、https://）和出站 DNS 地址。");
             }
             return null;
         }, contentMaxWidth: 520))
         {
             if (!DnsEndpoint.TryParse(chinaChoice.GetValue(), out var chinaEndpoint) ||
                 !DnsEndpoint.TryParse(otherChoice.GetValue(), out var otherEndpoint) ||
-                !DnsEndpoint.TryParseStrictIpAddress(outboundChoice.GetValue(), out var outboundIp))
+                DnsEndpoint.NormalizeOutbound(outboundChoice.GetValue()) is not { } nextOutbound)
                 return;
 
             var nextChina = chinaEndpoint.Normalized;
             var nextOther = otherEndpoint.Normalized;
-            var nextOutbound = outboundIp.ToString();
 
             var nextCustomChina = chinaChoice.GetCustomItems();
             var nextCustomOther = otherChoice.GetCustomItems();
@@ -1996,64 +2028,56 @@ public sealed partial class SettingsPage : Page
                     settings.AioDNS.CustomOtherDns = previous.CustomOther;
                     settings.CustomOutboundDns = previous.CustomOutbound;
                 }) &&
-                !string.Equals(previous.Outbound, settings.OutboundDNS, StringComparison.OrdinalIgnoreCase))
+                !EndpointPresetHelper.SameValue(previous.Outbound, settings.OutboundDNS))
             {
                 DnsUtils.ClearCache();
             }
         }
     }
 
-    private Task<bool> EditKcpAsync()
+    private async Task<bool> EditKcpAsync()
     {
         var kcp = Global.Settings.V2RayConfig.KcpItem;
         var congestion = new CheckBox { Content = T("KCP congestion control", "KCP 拥塞控制"), IsChecked = kcp.Congestion };
-        var fields = new (string Label, int Value, Action<int> Set)[]
+        var fields = new (string Label, int Value, int Max, Action<int> Set)[]
         {
-            ("KCP MTU", kcp.Mtu, n => kcp.Mtu = n),
-            ("KCP TTI", kcp.Tti, n => kcp.Tti = n),
-            ("KCP uplink", kcp.UplinkCapacity, n => kcp.UplinkCapacity = n),
-            ("KCP downlink", kcp.DownlinkCapacity, n => kcp.DownlinkCapacity = n),
-            ("KCP read buffer", kcp.ReadBufferSize, n => kcp.ReadBufferSize = n),
-            ("KCP write buffer", kcp.WriteBufferSize, n => kcp.WriteBufferSize = n)
+            ("KCP MTU", kcp.Mtu, ushort.MaxValue, n => kcp.Mtu = n),
+            ("KCP TTI (ms)", kcp.Tti, NodeKcpOptions.MaxTti, n => kcp.Tti = n),
+            ("KCP uplink", kcp.UplinkCapacity, int.MaxValue, n => kcp.UplinkCapacity = n),
+            ("KCP downlink", kcp.DownlinkCapacity, int.MaxValue, n => kcp.DownlinkCapacity = n),
+            (T("KCP read buffer", "KCP 读取缓冲区") + " (MiB)", kcp.ReadBufferSize, NodeKcpOptions.MaxBufferMiB, n => kcp.ReadBufferSize = n),
+            (T("KCP write buffer", "KCP 写入缓冲区") + " (MiB)", kcp.WriteBufferSize, NodeKcpOptions.MaxBufferMiB, n => kcp.WriteBufferSize = n)
         };
-        var previous = kcp.Congestion;
-        var next = false;
-        return SaveNumbersAsync(T("KCP parameters", "KCP 参数"), Stack(congestion), fields,
-            () =>
-            {
-                next = congestion.IsChecked == true;
-                return () => kcp.Congestion = next;
-            },
-            () => kcp.Congestion = previous);
-    }
-
-    private async Task<bool> SaveNumbersAsync(string title, StackPanel editor, (string Label, int Value, Action<int> Set)[] fields,
-        Func<Action>? capture = null, Action? restore = null)
-    {
+        var previousCongestion = kcp.Congestion;
+        var editor = Stack(congestion);
         var boxes = fields.Select(field => Input(field.Label, field.Value.ToString())).ToArray();
         foreach (var box in boxes)
             editor.Children.Add(box);
         var values = new int[boxes.Length];
-        if (!await ShowAsync(XamlRoot, title, editor, T("Save", "保存"), () =>
+        if (!await ShowAsync(XamlRoot, T("KCP parameters", "KCP 参数"), editor, T("Save", "保存"), () =>
         {
             for (var i = 0; i < boxes.Length; i++)
+            {
                 if (!int.TryParse(boxes[i].Text, out values[i]) || values[i] < 0)
                     return T("Enter nonnegative integers.", "请输入非负整数。");
+                if (values[i] > fields[i].Max)
+                    return TF("Invalid value for {0}.", "{0}的值无效。", $"{fields[i].Label} (0–{fields[i].Max})");
+            }
             return null;
         }))
             return false;
 
-        var apply = capture?.Invoke();
+        var nextCongestion = congestion.IsChecked == true;
         return await SaveSettingAsync(() =>
         {
             for (var i = 0; i < fields.Length; i++)
                 fields[i].Set(values[i]);
-            apply?.Invoke();
+            kcp.Congestion = nextCongestion;
         }, () =>
         {
             foreach (var field in fields)
                 field.Set(field.Value);
-            restore?.Invoke();
+            kcp.Congestion = previousCongestion;
         });
     }
 

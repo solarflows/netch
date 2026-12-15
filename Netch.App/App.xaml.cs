@@ -24,6 +24,8 @@ public partial class App : Application
 
     public static MainWindow? MainWindow { get; private set; }
 
+    private static readonly CancellationTokenSource Shutdown = new();
+    internal static CancellationToken ExitToken => Shutdown.Token;
     public static bool IsExiting { get; private set; }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
@@ -54,9 +56,12 @@ public partial class App : Application
 
         var startSilent = Program.IsAutostartLaunch && Global.Settings.RunAtStartupMinimized;
 
+        Downloads.CleanInterruptedCoreOperations();
+        AppUpdate.CleanInterruptedExtraction();
         MainWindow = new MainWindow();
         Tray.Current.Initialize();
         Program.SingleInstance.StartListening(OnInstanceMessage);
+        Task.Run(BundleCache.CleanOldVersions).Forget();
 
         if (startSilent)
         {
@@ -71,8 +76,8 @@ public partial class App : Application
         }
 
         var startupScene = Session.Current.CurrentScene;
-        if (Global.Settings.StartWhenOpened && startupScene != null)
-            Session.Current.StartAsync(startupScene).Forget();
+        var startup = Global.Settings.StartWhenOpened && startupScene != null
+            ? Session.Current.StartAsync(startupScene) : Task.CompletedTask;
 
         _subscriptions = MainWindow.DispatcherQueue.CreateTimer();
         _subscriptions.Interval = TimeSpan.FromMinutes(1);
@@ -80,7 +85,14 @@ public partial class App : Application
         _subscriptions.Start();
         UpdateSubscriptionsAsync(Global.Settings.UpdateServersWhenOpened).Forget();
 
-        Downloads.CheckOnStartupAsync().Forget();
+        CheckAfterStartupAsync(startup).Forget();
+    }
+
+    private static async Task CheckAfterStartupAsync(Task startup)
+    {
+        await startup;
+        if (!IsExiting)
+            await Downloads.CheckOnStartupAsync();
     }
 
     private async Task UpdateSubscriptionsAsync(bool all)
@@ -140,7 +152,9 @@ public partial class App : Application
             return;
 
         IsExiting = true;
+        Shutdown.Cancel();
         DelayTestHelper.Cancel();
+        await Downloads.FinishBeforeExitAsync();
         (Current as App)?._subscriptions?.Stop();
         _wizard?.Close();
         MainWindow?.AppWindow.Hide();

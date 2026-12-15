@@ -6,15 +6,19 @@ using System.Text.Json;
 using Netch.Controllers;
 using Netch.Interfaces;
 using Netch.Models;
+using Netch.Services;
 using Netch.Utils;
 
 namespace Netch.Servers;
 
 public sealed class MihomoController : Guard, IServerController
 {
+    private readonly bool _isCustomExecutable;
+
     public MihomoController(string? executablePath = null) : base(ResolveExecutable(executablePath), encoding: Encoding.UTF8)
     {
-        if (!string.IsNullOrWhiteSpace(executablePath))
+        _isCustomExecutable = !string.IsNullOrWhiteSpace(executablePath);
+        if (_isCustomExecutable)
         {
             var dir = Path.GetDirectoryName(ExecutablePath);
             if (!string.IsNullOrEmpty(dir))
@@ -34,10 +38,11 @@ public sealed class MihomoController : Guard, IServerController
 
     public async Task<SocksServer> StartAsync(Server server)
     {
+        if (!_isCustomExecutable)
+            await CoreVersion.RequireStableAsync(ExecutablePath);
+
         var address = this.LocalAddress();
         var port = this.Socks5LocalPort();
-        var dnsServer = IPAddress.TryParse(Global.Settings.OutboundDNS, out var parsedDns) ? parsedDns.ToString() : null;
-
         Dictionary<string, object?> config;
         string remoteHost;
         if (server is UrlTestServer urlTest)
@@ -46,7 +51,7 @@ public sealed class MihomoController : Guard, IServerController
             if (candidates.Count == 0)
                 throw new MessageException(i18N.Translate("URLTest has no eligible candidate nodes selected."));
 
-            var resolvedById = await ResolveUpstreamsAsync(candidates, dnsServer);
+            var resolvedById = await ResolveUpstreamsAsync(candidates);
             var entries = new List<(string Tag, Server Server, string Upstream)>(candidates.Count);
             for (var i = 0; i < candidates.Count; i++)
             {
@@ -92,7 +97,7 @@ public sealed class MihomoController : Guard, IServerController
                 CollectTarget(rule.Outbound);
 
             var resolvedById = referencedNodes.Count > 0
-                ? await ResolveUpstreamsAsync(referencedNodes, dnsServer)
+                ? await ResolveUpstreamsAsync(referencedNodes)
                 : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
             if (referencedNodes.Count > 0 && resolvedById.Count == 0)
@@ -103,16 +108,10 @@ public sealed class MihomoController : Guard, IServerController
         }
         else
         {
-            // MainController primes the system DNS cache before starting the proxy.
-            var upstream = (dnsServer != null
-                    ? await DnsUtils.LookupAsync(server.Address, dns: dnsServer, useCache: false)
-                    : null)
-                ?? await DnsUtils.LookupAsync(server.Address)
-                ?? throw new MessageException(i18N.Translate("Lookup Server hostname failed"));
-            config = MihomoConfig.Build(server, upstream.ToString(), address, port);
-            remoteHost = upstream.ToString();
+            var upstream = await server.AutoResolveHostnameAsync();
+            config = MihomoConfig.Build(server, upstream, address, port);
+            remoteHost = upstream;
         }
-
         var dataDirectory = Path.Combine(Global.NetchDir, "data");
         var configPath = Path.Combine(Global.NetchDir, Constants.TempConfig);
         Directory.CreateDirectory(dataDirectory);
@@ -195,8 +194,7 @@ public sealed class MihomoController : Guard, IServerController
     }
 
     private static async Task<Dictionary<string, string>> ResolveUpstreamsAsync(
-        IReadOnlyList<Server> servers,
-        string? dnsServer)
+        IReadOnlyList<Server> servers)
     {
         var resolvedByHost = new Dictionary<string, IPAddress?>(StringComparer.OrdinalIgnoreCase);
         var uniqueHosts = servers
@@ -212,10 +210,7 @@ public sealed class MihomoController : Guard, IServerController
                 await sem.WaitAsync();
                 try
                 {
-                    var ip = (dnsServer != null
-                            ? await DnsUtils.LookupAsync(host, dns: dnsServer, useCache: false)
-                            : null)
-                        ?? await DnsUtils.LookupAsync(host);
+                    var ip = await DnsUtils.LookupAsync(host, dns: Global.Settings.OutboundDNS);
                     lock (resolvedByHost)
                         resolvedByHost[host] = ip;
                 }

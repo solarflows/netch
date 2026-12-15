@@ -117,10 +117,18 @@ public static class Configuration
     {
         settings.Profiles.RemoveAll(p => p.ServerRemark == string.Empty || p.ModeRemark == string.Empty);
 
+        settings.CustomSubscriptionUserAgents ??= [];
+        settings.CustomSubscriptionUserAgents.RemoveAll(entry =>
+            string.IsNullOrWhiteSpace(entry?.Name) || string.IsNullOrWhiteSpace(entry.Value));
+
         if (settings.Subscription != null)
         {
             foreach (var sub in settings.Subscription)
+            {
                 sub.Remark = (sub.Remark ?? string.Empty).Trim();
+                if (string.IsNullOrWhiteSpace(sub.UserAgent))
+                    sub.UserAgent = "";
+            }
         }
 
         var subscriptionRemarks = (settings.Subscription ?? [])
@@ -130,11 +138,28 @@ public static class Configuration
 
         if (settings.Server != null)
         {
+            // SceneService resolves the first node with a given ID. Retain that binding
+            // when repairing duplicate IDs imported by older subscription readers.
+            var serverIds = new HashSet<string>(StringComparer.Ordinal);
             foreach (var server in settings.Server)
             {
+                if (string.IsNullOrWhiteSpace(server.Id) || !serverIds.Add(server.Id))
+                {
+                    server.Id = Guid.NewGuid().ToString("N");
+                    serverIds.Add(server.Id);
+                }
                 server.Group = NodeGroupHelper.NormalizeGroup(server.Group);
                 if (server.IsSub && (NodeGroupHelper.IsManualGroup(server.Group) || !subscriptionRemarks.Contains(server.Group)))
                     server.IsSub = false;
+                // Older Xray profiles stored all HTTP paths in one comma-separated field.
+                // New imports keep a literal primary path and store alternatives separately.
+                if (server.Path?.Contains(',') == true && server.ProtoExtra is { TcpHttpExtraPaths: null } &&
+                    SubscriptionTransport.IsTcpHttp(server))
+                {
+                    var paths = server.Path.Split(',');
+                    server.Path = paths[0];
+                    server.ProtoExtra.TcpHttpExtraPaths = string.Join("\n", paths.Skip(1));
+                }
             }
         }
 
@@ -178,7 +203,7 @@ public static class Configuration
         settings.CustomOutboundDns = EndpointPresetHelper.NormalizeCustomList(
             settings.CustomOutboundDns,
             Constants.OutboundDnsPresets,
-            raw => DnsEndpoint.TryParseStrictIpAddress(raw, out var ip) ? ip.ToString() : null);
+            DnsEndpoint.NormalizeOutbound);
 
         settings.CustomDelayTestUrls = EndpointPresetHelper.NormalizeCustomList(
             settings.CustomDelayTestUrls,
@@ -198,7 +223,7 @@ public static class Configuration
         settings.GitHubMirror = GitHubRateLimitPolicy.TryNormalizeHttpsUrl(settings.GitHubMirror, out var normalizedMirror)
             ? normalizedMirror
             : string.Empty;
-        if (settings.DownloadChannel == DownloadChannel.GitHubMirror && settings.GitHubMirror.Length == 0)
+        if (settings.DownloadChannel is DownloadChannel.GitHubMirror or DownloadChannel.Auto && settings.GitHubMirror.Length == 0)
             settings.GitHubMirror = Constants.GitHubMirrorPresets[0];
 
         settings.CustomGitHubMirrors = EndpointPresetHelper.NormalizeCustomList(
@@ -290,7 +315,8 @@ public static class Configuration
 
     public static async Task SaveAsync(Setting settings, bool throwOnError)
     {
-        if (_lock.IsLockHeld)
+        // Explicit saves must wait for a concurrent subscription write instead of silently losing the edit.
+        if (!throwOnError && _lock.IsLockHeld)
             return;
 
         try
@@ -306,9 +332,11 @@ public static class Configuration
         }
     }
 
+    internal static ValueTask<AsyncLock.Releaser> BeginChangeAsync() => _lock.EnterAsync();
+
     public static async Task ApplyChangeAsync(Action apply, Action restore)
     {
-        await using var _ = await _lock.EnterAsync();
+        await using var _ = await BeginChangeAsync();
         try
         {
             apply();
@@ -322,7 +350,7 @@ public static class Configuration
         }
     }
 
-    private static async Task WriteSettingsAsync(Setting settings)
+    internal static async Task WriteSettingsAsync(Setting settings)
     {
         Log.Verbose("Save Configuration");
         Directory.CreateDirectory(DataDirectoryFullName);
