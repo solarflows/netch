@@ -184,4 +184,45 @@ public class SceneRoutePlanTests
         Assert.ThrowsExactly<MessageException>(() =>
             SceneRoutePlan.Build(_scene, [new TunMode { FullName = "tun" }], [_hk, _jp]));
     }
+
+    [TestMethod]
+    public void AllowsUrlTestAndShuntInIndependentProcessRoutesAndRejectsInvalidFrontCombinations()
+    {
+        var ut = new UrlTestServer { Id = "ut", Remarks = "Auto", Outbounds = ["hk", "jp"] };
+        var shunt = new ShuntServer
+        {
+            Id = "shunt",
+            Remarks = "Smart",
+            DefaultOutbound = "ut",
+            Rules = [new ShuntRule { Enabled = true, Outbound = "hk", Domains = "openai.com" }]
+        };
+
+        _scene.ServerId = "shunt";
+        _scene.ModeRoutes["game"] = new(new("jp"));
+        _scene.ModeRoutes["chat"] = new(new("ut", "hk"));
+        var plan = SceneRoutePlan.Build(_scene, [_game, _chat], [_hk, _jp, ut, shunt]);
+        Assert.HasCount(3, plan.Outbounds);
+        Assert.AreSame(shunt, plan.Outbounds[plan.TcpRoute - 1].Server);
+        Assert.AreSame(ut, plan.Outbounds[plan.Processes[1].TcpRoute - 1].Server);
+        Assert.AreSame(_hk, plan.Outbounds[plan.Processes[1].TcpRoute - 1].Front);
+
+        // Shunt cannot have an outer front proxy.
+        _scene.ModeRoutes["chat"] = new(new("shunt", "hk"));
+        Assert.ThrowsExactly<MessageException>(() =>
+            SceneRoutePlan.Build(_scene, [_game, _chat], [_hk, _jp, ut, shunt]));
+
+        // UrlTest and Shunt cannot be used as front proxies.
+        _scene.ModeRoutes["chat"] = new(new("jp", "ut"));
+        Assert.ThrowsExactly<MessageException>(() =>
+            SceneRoutePlan.Build(_scene, [_game, _chat], [_hk, _jp, ut, shunt]));
+        _scene.ModeRoutes["chat"] = new(new("jp", "shunt"));
+        Assert.ThrowsExactly<MessageException>(() =>
+            SceneRoutePlan.Build(_scene, [_game, _chat], [_hk, _jp, ut, shunt]));
+
+        // Empty UrlTest is rejected.
+        var emptyUt = new UrlTestServer { Id = "ut-empty", Remarks = "Empty" };
+        _scene.ModeRoutes["chat"] = new(new("ut-empty"));
+        Assert.ThrowsExactly<MessageException>(() =>
+            SceneRoutePlan.Build(_scene, [_game, _chat], [_hk, _jp, ut, shunt, emptyUt]));
+    }
 }

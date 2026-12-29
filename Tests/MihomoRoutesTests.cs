@@ -9,6 +9,8 @@ using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Netch.Models;
+using Netch.Models.Modes.ProcessMode;
 using Netch.Servers;
 using Netch.Services;
 using Netch.Utils;
@@ -394,6 +396,131 @@ public sealed class MihomoRoutesTests
                 [2] = 42002,
                 [3] = 42003
             });
+    }
+
+    [TestMethod]
+    public void BuildRoutesSupportsUrlTestChainedAndSharedShuntRuleProviders()
+    {
+        var front = new SocksServer("front.example", 1080) { Id = "front", Remarks = "Front" };
+        var n1 = new ShadowsocksServer { Id = "n1", Remarks = "HK-1", Address = "hk1.example", Port = 8388, Password = "pw", ProtoExtra = { SsMethod = "aes-256-gcm" } };
+        var n2 = new ShadowsocksServer { Id = "n2", Remarks = "JP-1", Address = "jp1.example", Port = 8388, Password = "pw", ProtoExtra = { SsMethod = "aes-256-gcm" } };
+        var ut = new UrlTestServer
+        {
+            Id = "ut1",
+            Remarks = "Auto",
+            Outbounds = ["n1", "n2"],
+            Url = "https://cp.cloudflare.com/generate_204",
+            IntervalSeconds = 90,
+            Tolerance = 25,
+            Lazy = false
+        };
+        var shuntA = new ShuntServer
+        {
+            Id = "shA",
+            Remarks = "Shunt-A",
+            BypassLanAndReserved = false,
+            EnableSniffer = true,
+            DefaultOutbound = "ut1",
+            Rules =
+            [
+                new ShuntRule { Enabled = true, Name = "CN", Outbound = ShuntServer.DirectOutbound, Domains = "geosite:cn", Ips = "geoip:cn" },
+                new ShuntRule { Enabled = true, Name = "AI", Outbound = "n1", Domains = "openai.com" }
+            ]
+        };
+        var shuntB = new ShuntServer
+        {
+            Id = "shB",
+            Remarks = "Shunt-B",
+            BypassLanAndReserved = false,
+            EnableSniffer = false,
+            DefaultOutbound = "n2",
+            Rules =
+            [
+                new ShuntRule { Enabled = true, Name = "CN", Outbound = ShuntServer.DirectOutbound, Domains = "geosite:cn", Ips = "geoip:cn" }
+            ]
+        };
+
+        Server[] allServers = [front, n1, n2, ut, shuntA, shuntB];
+        var mGame = new Redirector { FullName = "game", Handle = ["game.exe"] };
+        var mBrowser = new Redirector { FullName = "browser", Handle = ["browser.exe"] };
+        var mChat = new Redirector { FullName = "chat", Handle = ["chat.exe"] };
+        var scene = new Scene
+        {
+            ServerId = "shA",
+            ModeIds = ["game", "browser", "chat"],
+            ModeRoutes =
+            {
+                ["game"] = new(new("ut1", "front")),
+                ["browser"] = new(new("shB"))
+            }
+        };
+
+        var plan = SceneRoutePlan.Build(scene, [mGame, mBrowser, mChat], allServers);
+        var firstHops = MihomoConfig.GetFirstHopServers(plan);
+        CollectionAssert.AreEquivalent(new[] { "front", "n1", "n2" }, firstHops.Select(s => s.Id).ToArray());
+
+        var nodeAddresses = new Dictionary<Server, string>(MihomoConfig.ServerComparer)
+        {
+            [front] = "203.0.113.10",
+            [n1] = "203.0.113.21",
+            [n2] = "203.0.113.22"
+        };
+        var firstHopAddresses = new Dictionary<int, string>
+        {
+            [2] = "203.0.113.10"
+        };
+        var routePorts = new Dictionary<int, ushort> { [1] = 43101, [2] = 43102, [3] = 43103 };
+
+        var config = MihomoConfig.BuildRoutes(plan, firstHopAddresses, nodeAddresses, "127.0.0.1", 43100, routePorts);
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(config, Netch.Global.NewCustomJsonSerializerOptions()));
+        var root = doc.RootElement;
+
+        var listeners = root.GetProperty("listeners").EnumerateArray().ToArray();
+        var route1 = listeners.Single(l => l.GetProperty("name").GetString() == "route-1");
+        var route2 = listeners.Single(l => l.GetProperty("name").GetString() == "route-2");
+        var route3 = listeners.Single(l => l.GetProperty("name").GetString() == "route-3");
+        Assert.IsFalse(route1.TryGetProperty("proxy", out _));
+        Assert.IsTrue(route2.TryGetProperty("proxy", out var route2Proxy));
+        Assert.IsFalse(route3.TryGetProperty("proxy", out _));
+
+        // Chained UrlTest candidates point to the front proxy; shared rule-providers appear once.
+        var groups = root.GetProperty("proxy-groups").EnumerateArray().ToArray();
+        Assert.HasCount(2, groups);
+        var chainedGroup = groups.Single(g => g.GetProperty("name").GetString() == route2Proxy.GetString());
+        Assert.AreEqual("url-test", chainedGroup.GetProperty("type").GetString());
+        var proxies = root.GetProperty("proxies").EnumerateArray().ToArray();
+        Assert.HasCount(5, proxies); // front + direct n1,n2 + front-chained n1,n2
+        Assert.AreEqual(2, proxies.Count(p => p.TryGetProperty("dialer-proxy", out _)));
+
+        var providers = root.GetProperty("rule-providers");
+        Assert.IsTrue(providers.TryGetProperty("geosite-cn", out _));
+        Assert.IsTrue(providers.TryGetProperty("geoip-cn", out _));
+        Assert.AreEqual(2, providers.EnumerateObject().Count());
+
+        Assert.IsTrue(root.GetProperty("sniffer").GetProperty("enable").GetBoolean());
+
+        var rules = root.GetProperty("rules").EnumerateArray().Select(r => r.GetString()!).ToArray();
+        Assert.IsTrue(rules.Any(r => r.StartsWith("AND,((IN-NAME,route-1),(RULE-SET,geosite-cn)),DIRECT", StringComparison.Ordinal)));
+        Assert.IsTrue(rules.Any(r => r.StartsWith("AND,((IN-NAME,route-1),(RULE-SET,geoip-cn,no-resolve)),DIRECT", StringComparison.Ordinal)));
+        Assert.IsTrue(rules.Any(r => r.StartsWith("AND,((IN-NAME,route-3),(RULE-SET,geosite-cn)),DIRECT", StringComparison.Ordinal)));
+        Assert.IsTrue(rules.Any(r => r.StartsWith("AND,((IN-NAME,netch),(RULE-SET,geosite-cn)),DIRECT", StringComparison.Ordinal)));
+        Assert.AreEqual("MATCH,REJECT", rules[^1]);
+
+        // Composite route probe drops main 'netch' listener and rules while keeping route-1.
+        var probeConfig = CoreDelayTester.BuildCompositeRouteProbe(
+            new SceneRoutePlan([new SceneOutbound(1, shuntA, null, false)], 1, 0, 0, Array.Empty<ProcessRoute>())
+            {
+                AllServers = allServers
+            },
+            nodeAddresses,
+            null,
+            43201);
+        using var probeDoc = JsonDocument.Parse(JsonSerializer.Serialize(probeConfig, Netch.Global.NewCustomJsonSerializerOptions()));
+        var probeListeners = probeDoc.RootElement.GetProperty("listeners").EnumerateArray().ToArray();
+        Assert.HasCount(1, probeListeners);
+        Assert.AreEqual("route-1", probeListeners[0].GetProperty("name").GetString());
+        var probeRules = probeDoc.RootElement.GetProperty("rules").EnumerateArray().Select(r => r.GetString()!).ToArray();
+        Assert.IsFalse(probeRules.Any(r => r.Contains("IN-NAME,netch", StringComparison.Ordinal)));
     }
 
     private static ushort AllocateAvailablePort()

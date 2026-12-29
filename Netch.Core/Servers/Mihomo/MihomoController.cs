@@ -99,33 +99,7 @@ public sealed class MihomoController : Guard, IServerController
         }
         else if (server is ShuntServer shunt)
         {
-            var eligibleTargets = ShuntUtil.GetEligibleTargets(Global.Settings.Server);
-            var referencedNodes = new List<Server>();
-            var seenNodeIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            void CollectTarget(string? key)
-            {
-                var target = ShuntUtil.ResolveTarget(key, eligibleTargets);
-                if (target == null)
-                    return;
-
-                if (target is UrlTestServer nestedUt)
-                {
-                    foreach (var candidate in UrlTestUtil.ResolveCandidates(nestedUt, Global.Settings.Server))
-                    {
-                        if (seenNodeIds.Add(candidate.Id))
-                            referencedNodes.Add(candidate);
-                    }
-                    return;
-                }
-
-                if (seenNodeIds.Add(target.Id))
-                    referencedNodes.Add(target);
-            }
-
-            CollectTarget(shunt.DefaultOutbound);
-            foreach (var rule in shunt.Rules.Where(r => r != null && r.Enabled))
-                CollectTarget(rule.Outbound);
+            var referencedNodes = ShuntUtil.CollectReferencedServers(shunt, Global.Settings.Server);
 
             var resolvedById = referencedNodes.Count > 0
                 ? await ResolveUpstreamsAsync(referencedNodes)
@@ -180,12 +154,16 @@ public sealed class MihomoController : Guard, IServerController
         var mainPort = this.Socks5LocalPort();
         var localIp = ConnectAddress(address);
 
-        var resolved = new Dictionary<Server, string>(MihomoConfig.ServerComparer);
-        foreach (var server in MihomoConfig.GetFirstHopServers(outbounds))
-            resolved.Add(server, await server.AutoResolveHostnameAsync());
-
+        var resolved = await ResolveRouteFirstHopsAsync(plan);
         var firstHops = resolved.Values.Select(IPAddress.Parse).Distinct().ToArray();
-        var firstHopAddresses = outbounds.ToDictionary(o => o.Id, o => resolved[o.Front ?? o.Server]);
+        var firstHopAddresses = new Dictionary<int, string>();
+        foreach (var o in outbounds)
+        {
+            if (o.Front != null)
+                firstHopAddresses[o.Id] = resolved[o.Front];
+            else if (o.Server is not (UrlTestServer or ShuntServer))
+                firstHopAddresses[o.Id] = resolved[o.Server];
+        }
         for (var attempt = 1; attempt <= RouteStartAttempts; attempt++)
         {
             List<MihomoPortLease> leases;
@@ -203,7 +181,7 @@ public sealed class MihomoController : Guard, IServerController
             try
             {
                 routePorts = outbounds.Zip(leases).ToDictionary(pair => pair.First.Id, pair => pair.Second.Port);
-                var config = MihomoConfig.BuildRoutes(plan, firstHopAddresses, address, mainPort, routePorts);
+                var config = MihomoConfig.BuildRoutes(plan, firstHopAddresses, resolved, address, mainPort, routePorts);
                 arguments = await PrepareConfigAsync(config);
             }
             finally
@@ -247,7 +225,9 @@ public sealed class MihomoController : Guard, IServerController
 
             RoutePorts = new ReadOnlyDictionary<int, ushort>(routePorts);
             FirstHops = firstHops;
-            var remoteHostname = outbounds.Count > 0 ? firstHopAddresses[outbounds[0].Id] : string.Empty;
+            var remoteHostname = outbounds.Count > 0 && firstHopAddresses.TryGetValue(outbounds[0].Id, out var firstAddress)
+                ? firstAddress
+                : (resolved.Values.FirstOrDefault() ?? string.Empty);
             return new SocksServer(localIp.ToString(), mainPort, remoteHostname);
         }
 
@@ -408,6 +388,92 @@ public sealed class MihomoController : Guard, IServerController
         await stream.ReadExactlyAsync(udpReply, token);
         if (udpReply[0] != 5 || udpReply[1] != 0)
             throw new MessageException(i18N.Translate("The local SOCKS5 UDP handshake failed."));
+    }
+
+    internal static async Task<Dictionary<Server, string>> ResolveRouteFirstHopsAsync(SceneRoutePlan plan)
+    {
+        var strictServers = new HashSet<Server>(MihomoConfig.ServerComparer);
+        foreach (var outbound in plan.Outbounds)
+        {
+            if (outbound.Front != null)
+                strictServers.Add(outbound.Front);
+            else if (outbound.Server is not (UrlTestServer or ShuntServer))
+                strictServers.Add(outbound.Server);
+        }
+
+        var allFirstHops = MihomoConfig.GetFirstHopServers(plan);
+        var resolved = new Dictionary<Server, string>(MihomoConfig.ServerComparer);
+        var resolvedByHost = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var server in strictServers)
+        {
+            var host = server.Address?.Trim() ?? string.Empty;
+            if (!resolvedByHost.TryGetValue(host, out var addr) || string.IsNullOrWhiteSpace(addr))
+            {
+                addr = await server.AutoResolveHostnameAsync();
+                resolvedByHost[host] = addr;
+            }
+            resolved[server] = addr;
+        }
+
+        var optionalServers = allFirstHops.Where(s => !strictServers.Contains(s)).ToArray();
+        if (optionalServers.Length > 0)
+        {
+            var uniqueHosts = optionalServers
+                .Select(s => s.Address?.Trim() ?? string.Empty)
+                .Where(h => h.Length > 0 && !resolvedByHost.ContainsKey(h))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+            using var sem = new SemaphoreSlim(8);
+            var tasks = uniqueHosts.Select(async host =>
+            {
+                await sem.WaitAsync();
+                try
+                {
+                    var ip = await DnsUtils.LookupAsync(host, dns: Global.Settings.OutboundDNS);
+                    lock (resolvedByHost)
+                        resolvedByHost[host] = ip?.ToString();
+                }
+                finally
+                {
+                    sem.Release();
+                }
+            });
+            await Task.WhenAll(tasks);
+
+            foreach (var server in optionalServers)
+            {
+                var host = server.Address?.Trim() ?? string.Empty;
+                if (host.Length > 0 && resolvedByHost.TryGetValue(host, out var addr) && !string.IsNullOrWhiteSpace(addr))
+                    resolved[server] = addr;
+            }
+        }
+
+        foreach (var outbound in plan.Outbounds)
+        {
+            if (outbound.Front == null && outbound.Server is UrlTestServer ut)
+            {
+                if (!UrlTestUtil.ResolveCandidates(ut, plan.AllServers).Any(resolved.ContainsKey))
+                    throw new MessageException(i18N.Translate("Lookup Server hostname failed"));
+            }
+            else if (outbound.Server is ShuntServer shunt)
+            {
+                var eligibleTargets = ShuntUtil.GetEligibleTargets(plan.AllServers);
+                var defaultTarget = ShuntUtil.ResolveTarget(shunt.DefaultOutbound, eligibleTargets);
+                if (defaultTarget is UrlTestServer nestedUt)
+                {
+                    if (!UrlTestUtil.ResolveCandidates(nestedUt, plan.AllServers).Any(resolved.ContainsKey))
+                        throw new MessageException(i18N.Translate("Lookup Server hostname failed"));
+                }
+                else if (defaultTarget != null && !resolved.ContainsKey(defaultTarget))
+                {
+                    throw new MessageException(i18N.Translate("Lookup Server hostname failed"));
+                }
+            }
+        }
+
+        return resolved;
     }
 
     private static async Task<Dictionary<string, string>> ResolveUpstreamsAsync(

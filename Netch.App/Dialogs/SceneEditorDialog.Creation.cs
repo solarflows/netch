@@ -89,6 +89,8 @@ public sealed partial class SceneEditorDialog
             ShowSaveError(T("Choose different front and exit nodes.", "前置代理和出口节点不能相同。"));
             return;
         }
+        if (node?.Server.ConfigType == Netch.Enums.EConfigType.Shunt)
+            ViewModel.Draft.PreProxyServerId = null;
         ViewModel.SetSelection(ViewModel.SelectedModes, node);
         RefreshSelection();
     }

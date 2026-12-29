@@ -133,98 +133,15 @@ internal static class MihomoConfig
             return tag;
         }
 
-        string EnsureRuleProvider(ShuntRuleEntryKind kind, string name)
-        {
-            var isGeoSite = kind == ShuntRuleEntryKind.GeoSite;
-            var safeName = System.Text.RegularExpressions.Regex.Replace(name, @"[^A-Za-z0-9._-]", "_");
-            var providerKey = $"{(isGeoSite ? "geosite" : "geoip")}-{safeName}";
-            if (!ruleProviders.ContainsKey(providerKey))
-            {
-                var folder = isGeoSite ? "geosite" : "geoip";
-                ruleProviders[providerKey] = new Dictionary<string, object?>
-                {
-                    ["type"] = "http",
-                    ["behavior"] = isGeoSite ? "domain" : "ipcidr",
-                    ["format"] = "mrs",
-                    ["url"] = $"https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/{folder}/{Uri.EscapeDataString(name)}.mrs",
-                    ["path"] = $"./rules/{providerKey}.mrs",
-                    ["interval"] = 86400
-                };
-            }
-            return providerKey;
-        }
-
         var rules = new List<string>();
-        if (shunt.BypassLanAndReserved)
-        {
-            foreach (var suffix in new[] { "local", "lan", "internal", "localhost", "home.arpa", "intranet", "corp", "localdomain" })
-                rules.Add($"DOMAIN-SUFFIX,{suffix},DIRECT");
-            rules.Add("DOMAIN,localhost,DIRECT");
-
-            foreach (var cidr in new[]
-                     {
-                         "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
-                         "100.64.0.0/10", "169.254.0.0/16", "224.0.0.0/4", "255.255.255.255/32"
-                     })
-            {
-                rules.Add($"IP-CIDR,{cidr},DIRECT,no-resolve");
-            }
-
-            foreach (var cidr6 in new[] { "::1/128", "fc00::/7", "fe80::/10", "ff00::/8" })
-                rules.Add($"IP-CIDR6,{cidr6},DIRECT,no-resolve");
-        }
-
-        foreach (var rule in shunt.Rules.Where(r => r != null && r.Enabled))
-        {
-            var targetTag = ResolveTargetTag(rule.Outbound);
-            if (targetTag == null)
-                continue;
-
-            foreach (var entry in ShuntUtil.ParseDomainLines(rule.Domains))
-            {
-                switch (entry.Kind)
-                {
-                    case ShuntRuleEntryKind.DomainSuffix:
-                        rules.Add($"DOMAIN-SUFFIX,{entry.Value},{targetTag}");
-                        break;
-                    case ShuntRuleEntryKind.DomainFull:
-                        rules.Add($"DOMAIN,{entry.Value},{targetTag}");
-                        break;
-                    case ShuntRuleEntryKind.DomainKeyword:
-                        rules.Add($"DOMAIN-KEYWORD,{entry.Value},{targetTag}");
-                        break;
-                    case ShuntRuleEntryKind.DomainRegex:
-                        rules.Add($"DOMAIN-REGEX,{entry.Value},{targetTag}");
-                        break;
-                    case ShuntRuleEntryKind.GeoSite:
-                        var gsProvider = EnsureRuleProvider(ShuntRuleEntryKind.GeoSite, entry.Value);
-                        rules.Add($"RULE-SET,{gsProvider},{targetTag}");
-                        break;
-                }
-            }
-
-            foreach (var entry in ShuntUtil.ParseIpLines(rule.Ips))
-            {
-                switch (entry.Kind)
-                {
-                    case ShuntRuleEntryKind.IpCidr:
-                        rules.Add($"IP-CIDR,{entry.Value},{targetTag},no-resolve");
-                        break;
-                    case ShuntRuleEntryKind.IpCidr6:
-                        rules.Add($"IP-CIDR6,{entry.Value},{targetTag},no-resolve");
-                        break;
-                    case ShuntRuleEntryKind.GeoIp:
-                        var giProvider = EnsureRuleProvider(ShuntRuleEntryKind.GeoIp, entry.Value);
-                        rules.Add($"RULE-SET,{giProvider},{targetTag},no-resolve");
-                        break;
-                }
-            }
-        }
+        EmitShuntRules(shunt, ResolveTargetTag, ruleProviders, (condition, targetTag, noResolve) =>
+            rules.Add(condition == "MATCH"
+                ? $"MATCH,{targetTag}"
+                : noResolve ? $"{condition},{targetTag},no-resolve" : $"{condition},{targetTag}"));
 
         var defaultTag = ResolveTargetTag(shunt.DefaultOutbound)
             ?? throw new MessageException("Shunt node default outbound is missing or unavailable.");
 
-        rules.Add($"MATCH,{defaultTag}");
         if (!string.Equals(defaultTag, ShuntServer.RejectOutbound, StringComparison.Ordinal))
             rules.Add("MATCH,REJECT");
 
@@ -239,19 +156,7 @@ internal static class MihomoConfig
         };
 
         if (shunt.EnableSniffer)
-        {
-            config["sniffer"] = new Dictionary<string, object?>
-            {
-                ["enable"] = true,
-                ["override-destination"] = true,
-                ["sniff"] = new Dictionary<string, object?>
-                {
-                    ["HTTP"] = new Dictionary<string, object?> { ["ports"] = new object[] { 80, "8080-8880" }, ["override-destination"] = true },
-                    ["TLS"] = new Dictionary<string, object?> { ["ports"] = new object[] { 443, 8443 } },
-                    ["QUIC"] = new Dictionary<string, object?> { ["ports"] = new object[] { 443, 8443 } }
-                }
-            };
-        }
+            config["sniffer"] = BuildSnifferConfig();
 
         if (proxyEntries.Count > 0)
             config["proxies"] = proxyEntries.ToArray();
@@ -262,6 +167,117 @@ internal static class MihomoConfig
 
         return config;
     }
+
+    private static string EnsureRuleProvider(IDictionary<string, object?> ruleProviders, ShuntRuleEntryKind kind, string name)
+    {
+        var isGeoSite = kind == ShuntRuleEntryKind.GeoSite;
+        var safeName = System.Text.RegularExpressions.Regex.Replace(name, @"[^A-Za-z0-9._-]", "_");
+        var providerKey = $"{(isGeoSite ? "geosite" : "geoip")}-{safeName}";
+        if (!ruleProviders.ContainsKey(providerKey))
+        {
+            var folder = isGeoSite ? "geosite" : "geoip";
+            ruleProviders[providerKey] = new Dictionary<string, object?>
+            {
+                ["type"] = "http",
+                ["behavior"] = isGeoSite ? "domain" : "ipcidr",
+                ["format"] = "mrs",
+                ["url"] = $"https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/{folder}/{Uri.EscapeDataString(name)}.mrs",
+                ["path"] = $"./rules/{providerKey}.mrs",
+                ["interval"] = 86400
+            };
+        }
+        return providerKey;
+    }
+
+    private static void EmitShuntRules(
+        ShuntServer shunt,
+        Func<string?, string?> resolveTargetTag,
+        IDictionary<string, object?> ruleProviders,
+        Action<string, string, bool> emitRule)
+    {
+        if (shunt.BypassLanAndReserved)
+        {
+            foreach (var suffix in new[] { "local", "lan", "internal", "localhost", "home.arpa", "intranet", "corp", "localdomain" })
+                emitRule($"DOMAIN-SUFFIX,{suffix}", ShuntServer.DirectOutbound, false);
+            emitRule("DOMAIN,localhost", ShuntServer.DirectOutbound, false);
+
+            foreach (var cidr in new[]
+                     {
+                         "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+                         "100.64.0.0/10", "169.254.0.0/16", "224.0.0.0/4", "255.255.255.255/32"
+                     })
+            {
+                emitRule($"IP-CIDR,{cidr}", ShuntServer.DirectOutbound, true);
+            }
+
+            foreach (var cidr6 in new[] { "::1/128", "fc00::/7", "fe80::/10", "ff00::/8" })
+                emitRule($"IP-CIDR6,{cidr6}", ShuntServer.DirectOutbound, true);
+        }
+
+        foreach (var rule in shunt.Rules.Where(r => r != null && r.Enabled))
+        {
+            var targetTag = resolveTargetTag(rule.Outbound);
+            if (targetTag == null)
+                continue;
+
+            foreach (var entry in ShuntUtil.ParseDomainLines(rule.Domains))
+            {
+                switch (entry.Kind)
+                {
+                    case ShuntRuleEntryKind.DomainSuffix:
+                        emitRule($"DOMAIN-SUFFIX,{entry.Value}", targetTag, false);
+                        break;
+                    case ShuntRuleEntryKind.DomainFull:
+                        emitRule($"DOMAIN,{entry.Value}", targetTag, false);
+                        break;
+                    case ShuntRuleEntryKind.DomainKeyword:
+                        emitRule($"DOMAIN-KEYWORD,{entry.Value}", targetTag, false);
+                        break;
+                    case ShuntRuleEntryKind.DomainRegex:
+                        emitRule($"DOMAIN-REGEX,{entry.Value}", targetTag, false);
+                        break;
+                    case ShuntRuleEntryKind.GeoSite:
+                        var gsProvider = EnsureRuleProvider(ruleProviders, ShuntRuleEntryKind.GeoSite, entry.Value);
+                        emitRule($"RULE-SET,{gsProvider}", targetTag, false);
+                        break;
+                }
+            }
+
+            foreach (var entry in ShuntUtil.ParseIpLines(rule.Ips))
+            {
+                switch (entry.Kind)
+                {
+                    case ShuntRuleEntryKind.IpCidr:
+                        emitRule($"IP-CIDR,{entry.Value}", targetTag, true);
+                        break;
+                    case ShuntRuleEntryKind.IpCidr6:
+                        emitRule($"IP-CIDR6,{entry.Value}", targetTag, true);
+                        break;
+                    case ShuntRuleEntryKind.GeoIp:
+                        var giProvider = EnsureRuleProvider(ruleProviders, ShuntRuleEntryKind.GeoIp, entry.Value);
+                        emitRule($"RULE-SET,{giProvider}", targetTag, true);
+                        break;
+                }
+            }
+        }
+
+        var defaultTag = resolveTargetTag(shunt.DefaultOutbound)
+            ?? throw new MessageException("Shunt node default outbound is missing or unavailable.");
+
+        emitRule("MATCH", defaultTag, false);
+    }
+
+    private static Dictionary<string, object?> BuildSnifferConfig() => new()
+    {
+        ["enable"] = true,
+        ["override-destination"] = true,
+        ["sniff"] = new Dictionary<string, object?>
+        {
+            ["HTTP"] = new Dictionary<string, object?> { ["ports"] = new object[] { 80, "8080-8880" }, ["override-destination"] = true },
+            ["TLS"] = new Dictionary<string, object?> { ["ports"] = new object[] { 443, 8443 } },
+            ["QUIC"] = new Dictionary<string, object?> { ["ports"] = new object[] { 443, 8443 } }
+        }
+    };
 
     internal static Dictionary<string, object?> BuildBatchProbeConfig(
         IReadOnlyList<(string Tag, Server Server, string Upstream)> entries,
@@ -342,6 +358,46 @@ internal static class MihomoConfig
     internal static IReadOnlyList<Server> GetFirstHopServers(IReadOnlyList<SceneOutbound> outbounds) =>
         outbounds.Select(o => o.Front ?? o.Server).Distinct(ServerComparer).ToArray();
 
+    internal static IReadOnlyList<Server> GetFirstHopServers(SceneRoutePlan plan)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        var result = new List<Server>();
+        var seen = new HashSet<Server>(ServerComparer);
+
+        void Add(Server s)
+        {
+            if (seen.Add(s))
+                result.Add(s);
+        }
+
+        foreach (var outbound in plan.Outbounds)
+        {
+            if (outbound.Front != null)
+            {
+                Add(outbound.Front);
+                continue;
+            }
+
+            if (outbound.Server is UrlTestServer ut)
+            {
+                foreach (var candidate in UrlTestUtil.ResolveCandidates(ut, plan.AllServers))
+                    Add(candidate);
+                continue;
+            }
+
+            if (outbound.Server is ShuntServer shunt)
+            {
+                foreach (var referenced in ShuntUtil.CollectReferencedServers(shunt, plan.AllServers))
+                    Add(referenced);
+                continue;
+            }
+
+            Add(outbound.Server);
+        }
+
+        return result;
+    }
+
     internal static Dictionary<string, object?> BuildChainedExit(Server exit, string frontName, string name = "upstream")
     {
         // Preserve the exit hostname so the first hop can resolve it.
@@ -355,6 +411,15 @@ internal static class MihomoConfig
         IReadOnlyDictionary<int, string> firstHopAddresses,
         string listen,
         ushort port,
+        IReadOnlyDictionary<int, ushort> routePorts) =>
+        BuildRoutes(plan, firstHopAddresses, null, listen, port, routePorts);
+
+    internal static Dictionary<string, object?> BuildRoutes(
+        SceneRoutePlan plan,
+        IReadOnlyDictionary<int, string> firstHopAddresses,
+        IReadOnlyDictionary<Server, string>? nodeAddresses,
+        string listen,
+        ushort port,
         IReadOnlyDictionary<int, ushort> routePorts)
     {
         // StartRoutesAsync validates and snapshots the plan before resolving the first hops.
@@ -365,34 +430,182 @@ internal static class MihomoConfig
         var usedPorts = new HashSet<ushort> { port };
         foreach (var outbound in outbounds)
         {
-            if (!firstHopAddresses.TryGetValue(outbound.Id, out var firstHop) || string.IsNullOrWhiteSpace(firstHop))
-                throw new ArgumentException($"Missing resolved first hop for route {outbound.Id}.", nameof(firstHopAddresses));
+            if (outbound.Server is not (UrlTestServer or ShuntServer) || outbound.Front != null)
+            {
+                if (!firstHopAddresses.TryGetValue(outbound.Id, out var firstHop) || string.IsNullOrWhiteSpace(firstHop))
+                    throw new ArgumentException($"Missing resolved first hop for route {outbound.Id}.", nameof(firstHopAddresses));
+            }
             if (!routePorts.TryGetValue(outbound.Id, out var routePort) || routePort == 0)
                 throw new ArgumentException($"Missing local port for route {outbound.Id}.", nameof(routePorts));
             if (!usedPorts.Add(routePort))
                 throw new ArgumentException($"Local port {routePort} is duplicated.", nameof(routePorts));
         }
 
-        var firstHopNames = new Dictionary<Server, string>(ServerComparer);
-        var proxies = new List<Dictionary<string, object?>>();
-        var outboundNames = new Dictionary<int, string>();
-        foreach (var outbound in outbounds)
+        string? TryGetAddress(Server server, int? routeId = null)
         {
-            var first = outbound.Front ?? outbound.Server;
-            if (!firstHopNames.TryGetValue(first, out var firstName))
+            if (nodeAddresses != null && nodeAddresses.TryGetValue(server, out var resolved) && !string.IsNullOrWhiteSpace(resolved))
+                return resolved;
+            if (routeId is { } id && firstHopAddresses.TryGetValue(id, out var hopAddr) && !string.IsNullOrWhiteSpace(hopAddr))
+                return hopAddr;
+            foreach (var o in outbounds)
             {
-                firstName = $"hop-{outbound.Id}";
-                firstHopNames.Add(first, firstName);
-                proxies.Add(BuildProxy(first, firstHopAddresses[outbound.Id], firstName));
+                if (o.Front != null && ServerComparer.Equals(o.Front, server) &&
+                    firstHopAddresses.TryGetValue(o.Id, out var frontAddr) && !string.IsNullOrWhiteSpace(frontAddr))
+                    return frontAddr;
+                if (o.Front == null && o.Server is not (UrlTestServer or ShuntServer) &&
+                    ServerComparer.Equals(o.Server, server) &&
+                    firstHopAddresses.TryGetValue(o.Id, out var directAddr) && !string.IsNullOrWhiteSpace(directAddr))
+                    return directAddr;
+            }
+            return null;
+        }
+
+        var firstHopNames = new Dictionary<Server, string>(ServerComparer);
+        var chainedNames = new Dictionary<(Server Exit, Server Front), string>(ChainedPairComparer.Instance);
+        var urlTestGroupNames = new Dictionary<(Server Group, Server? Front), string>(ChainedNullablePairComparer.Instance);
+        var proxies = new List<Dictionary<string, object?>>();
+        var proxyGroups = new List<Dictionary<string, object?>>();
+        var ruleProviders = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        var outboundNames = new Dictionary<int, string>();
+        var shuntOutbounds = new Dictionary<int, ShuntServer>();
+        var enableSniffer = false;
+        var extraNodeCounter = 0;
+
+        string EnsureDirectProxy(Server server, string resolvedIp, string? preferredName = null)
+        {
+            if (firstHopNames.TryGetValue(server, out var existing))
+                return existing;
+
+            var name = preferredName ?? $"node-{++extraNodeCounter}";
+            firstHopNames.Add(server, name);
+            proxies.Add(BuildProxy(server, resolvedIp, name));
+            return name;
+        }
+
+        string EnsureChainedProxy(Server exit, Server front, string frontName, string? preferredName = null)
+        {
+            var key = (exit, front);
+            if (chainedNames.TryGetValue(key, out var existing))
+                return existing;
+
+            var name = preferredName ?? $"out-node-{++extraNodeCounter}";
+            chainedNames.Add(key, name);
+            proxies.Add(BuildChainedExit(exit, frontName, name));
+            return name;
+        }
+
+        string? EnsureUrlTestGroup(UrlTestServer ut, Server? front, string? frontName, int? routeId = null)
+        {
+            var key = ((Server)ut, front);
+            if (urlTestGroupNames.TryGetValue(key, out var existingGroup))
+                return existingGroup;
+
+            var candidateTags = new List<string>();
+            var candidates = UrlTestUtil.ResolveCandidates(ut, plan.AllServers);
+            foreach (var candidate in candidates)
+            {
+                if (front != null && frontName != null)
+                {
+                    candidateTags.Add(EnsureChainedProxy(candidate, front, frontName));
+                }
+                else
+                {
+                    var ip = TryGetAddress(candidate);
+                    if (ip == null)
+                        continue;
+                    candidateTags.Add(EnsureDirectProxy(candidate, ip));
+                }
             }
 
-            var name = firstName;
-            if (outbound.Front != null)
+            if (candidateTags.Count == 0)
+                return null;
+
+            var groupName = routeId is { } id && front != null
+                ? $"ut-{id}"
+                : $"ut-g-{urlTestGroupNames.Count + 1}";
+            urlTestGroupNames.Add(key, groupName);
+
+            var testUrl = string.IsNullOrWhiteSpace(ut.Url) ? Constants.DefaultDelayTestUrl : ut.Url.Trim();
+            proxyGroups.Add(new Dictionary<string, object?>
             {
-                name = $"out-{outbound.Id}";
-                proxies.Add(BuildChainedExit(outbound.Server, firstName, name));
+                ["name"] = groupName,
+                ["type"] = "url-test",
+                ["proxies"] = candidateTags.ToArray(),
+                ["url"] = testUrl,
+                ["interval"] = Math.Max(10, ut.IntervalSeconds),
+                ["tolerance"] = Math.Max(0, ut.Tolerance),
+                ["lazy"] = ut.Lazy
+            });
+            return groupName;
+        }
+
+        foreach (var outbound in outbounds)
+        {
+            if (outbound.Server is ShuntServer shunt)
+            {
+                if (outbound.Front != null)
+                    throw new MessageException(i18N.TranslateFormat("{0}: {1} cannot use a front proxy.", outbound.Server.Remarks, outbound.Server.Remarks));
+
+                shuntOutbounds.Add(outbound.Id, shunt);
+                if (shunt.EnableSniffer)
+                    enableSniffer = true;
+                continue;
             }
+
+            if (outbound.Server is UrlTestServer ut)
+            {
+                string? frontName = null;
+                if (outbound.Front != null)
+                {
+                    var frontIp = TryGetAddress(outbound.Front, outbound.Id)
+                        ?? throw new ArgumentException($"Missing resolved first hop for route {outbound.Id}.", nameof(firstHopAddresses));
+                    frontName = EnsureDirectProxy(outbound.Front, frontIp, $"hop-{outbound.Id}");
+                }
+
+                var groupName = EnsureUrlTestGroup(ut, outbound.Front, frontName, outbound.Id)
+                    ?? throw new MessageException(i18N.Translate("Lookup Server hostname failed"));
+                outboundNames.Add(outbound.Id, groupName);
+                continue;
+            }
+
+            var first = outbound.Front ?? outbound.Server;
+            var firstIp = TryGetAddress(first, outbound.Id)
+                ?? throw new ArgumentException($"Missing resolved first hop for route {outbound.Id}.", nameof(firstHopAddresses));
+            var firstName = EnsureDirectProxy(first, firstIp, $"hop-{outbound.Id}");
+
+            var name = outbound.Front != null
+                ? EnsureChainedProxy(outbound.Server, outbound.Front, firstName, $"out-{outbound.Id}")
+                : firstName;
             outboundNames.Add(outbound.Id, name);
+        }
+
+        var eligibleShuntTargets = shuntOutbounds.Count > 0
+            ? ShuntUtil.GetEligibleTargets(plan.AllServers)
+            : Array.Empty<Server>();
+
+        string? ResolveShuntTargetTag(string? key)
+        {
+            if (string.IsNullOrWhiteSpace(key))
+                return null;
+
+            var trimmed = key.Trim();
+            if (string.Equals(trimmed, ShuntServer.DirectOutbound, StringComparison.OrdinalIgnoreCase))
+                return ShuntServer.DirectOutbound;
+            if (string.Equals(trimmed, ShuntServer.RejectOutbound, StringComparison.OrdinalIgnoreCase))
+                return ShuntServer.RejectOutbound;
+
+            var target = ShuntUtil.ResolveTarget(trimmed, eligibleShuntTargets);
+            if (target == null)
+                return null;
+
+            if (target is UrlTestServer nestedUt)
+                return EnsureUrlTestGroup(nestedUt, null, null);
+
+            var targetIp = TryGetAddress(target);
+            if (targetIp == null)
+                return null;
+
+            return EnsureDirectProxy(target, targetIp);
         }
 
         var listeners = new List<Dictionary<string, object?>>
@@ -408,25 +621,63 @@ internal static class MihomoConfig
         };
         foreach (var outbound in outbounds)
         {
-            listeners.Add(new()
+            var listener = new Dictionary<string, object?>
             {
                 ["name"] = RouteListenerName(outbound.Id),
                 ["type"] = "socks",
                 ["listen"] = "127.0.0.1",
                 ["port"] = routePorts[outbound.Id],
-                ["udp"] = outbound.RequiresUdp,
-                ["proxy"] = outboundNames[outbound.Id]
+                ["udp"] = outbound.RequiresUdp
+            };
+            if (outboundNames.TryGetValue(outbound.Id, out var proxyTarget))
+                listener["proxy"] = proxyTarget;
+            listeners.Add(listener);
+        }
+
+        var rules = new List<string>();
+
+        void EmitScopedShuntRules(ShuntServer shunt, string[] prefixConditions)
+        {
+            var prefix = string.Join(",", prefixConditions.Select(c => $"({c})"));
+            EmitShuntRules(shunt, ResolveShuntTargetTag, ruleProviders, (condition, targetTag, noResolve) =>
+            {
+                if (condition == "MATCH")
+                {
+                    rules.Add(prefixConditions.Length == 1
+                        ? $"{prefixConditions[0]},{targetTag}"
+                        : $"AND,({prefix}),{targetTag}");
+                }
+                else
+                {
+                    var inner = noResolve ? $"{condition},no-resolve" : condition;
+                    rules.Add($"AND,({prefix},({inner})),{targetTag}");
+                }
             });
         }
 
-        var rules = new[]
-        {
-            $"AND,((IN-NAME,{MainListenerName}),(NETWORK,TCP)),{RouteTarget(plan.TcpRoute)}",
-            $"AND,((IN-NAME,{MainListenerName}),(NETWORK,UDP)),{RouteTarget(plan.UdpRoute)}",
-            "MATCH,REJECT"
-        };
+        foreach (var (id, shunt) in shuntOutbounds)
+            EmitScopedShuntRules(shunt, [$"IN-NAME,{RouteListenerName(id)}"]);
 
-        return new Dictionary<string, object?>
+        if (plan.TcpRoute == plan.UdpRoute && shuntOutbounds.TryGetValue(plan.TcpRoute, out var sharedMainShunt))
+        {
+            EmitScopedShuntRules(sharedMainShunt, [$"IN-NAME,{MainListenerName}"]);
+        }
+        else
+        {
+            if (shuntOutbounds.TryGetValue(plan.TcpRoute, out var tcpShunt))
+                EmitScopedShuntRules(tcpShunt, [$"IN-NAME,{MainListenerName}", "NETWORK,TCP"]);
+            else
+                rules.Add($"AND,((IN-NAME,{MainListenerName}),(NETWORK,TCP)),{RouteTarget(plan.TcpRoute)}");
+
+            if (shuntOutbounds.TryGetValue(plan.UdpRoute, out var udpShunt))
+                EmitScopedShuntRules(udpShunt, [$"IN-NAME,{MainListenerName}", "NETWORK,UDP"]);
+            else
+                rules.Add($"AND,((IN-NAME,{MainListenerName}),(NETWORK,UDP)),{RouteTarget(plan.UdpRoute)}");
+        }
+
+        rules.Add("MATCH,REJECT");
+
+        var config = new Dictionary<string, object?>
         {
             ["log-level"] = "info",
             ["mode"] = "rule",
@@ -434,8 +685,17 @@ internal static class MihomoConfig
             ["profile"] = BuildProfile(),
             ["listeners"] = listeners.ToArray(),
             ["proxies"] = proxies.ToArray(),
-            ["rules"] = rules
+            ["rules"] = rules.ToArray()
         };
+
+        if (enableSniffer)
+            config["sniffer"] = BuildSnifferConfig();
+        if (proxyGroups.Count > 0)
+            config["proxy-groups"] = proxyGroups.ToArray();
+        if (ruleProviders.Count > 0)
+            config["rule-providers"] = ruleProviders;
+
+        return config;
 
         string RouteTarget(int routeId) => routeId == 0 ? "DIRECT" : outboundNames[routeId];
     }
@@ -1114,4 +1374,32 @@ internal sealed class ServerNodeComparer : IEqualityComparer<Server>
         string.IsNullOrEmpty(obj.Id)
             ? RuntimeHelpers.GetHashCode(obj)
             : StringComparer.Ordinal.GetHashCode(obj.Id);
+}
+
+internal sealed class ChainedPairComparer : IEqualityComparer<(Server Exit, Server Front)>
+{
+    internal static readonly ChainedPairComparer Instance = new();
+
+    public bool Equals((Server Exit, Server Front) x, (Server Exit, Server Front) y) =>
+        MihomoConfig.ServerComparer.Equals(x.Exit, y.Exit) &&
+        MihomoConfig.ServerComparer.Equals(x.Front, y.Front);
+
+    public int GetHashCode((Server Exit, Server Front) obj) =>
+        HashCode.Combine(
+            MihomoConfig.ServerComparer.GetHashCode(obj.Exit),
+            MihomoConfig.ServerComparer.GetHashCode(obj.Front));
+}
+
+internal sealed class ChainedNullablePairComparer : IEqualityComparer<(Server Group, Server? Front)>
+{
+    internal static readonly ChainedNullablePairComparer Instance = new();
+
+    public bool Equals((Server Group, Server? Front) x, (Server Group, Server? Front) y) =>
+        MihomoConfig.ServerComparer.Equals(x.Group, y.Group) &&
+        (x.Front is null ? y.Front is null : y.Front is not null && MihomoConfig.ServerComparer.Equals(x.Front, y.Front));
+
+    public int GetHashCode((Server Group, Server? Front) obj) =>
+        HashCode.Combine(
+            MihomoConfig.ServerComparer.GetHashCode(obj.Group),
+            obj.Front is null ? 0 : MihomoConfig.ServerComparer.GetHashCode(obj.Front));
 }

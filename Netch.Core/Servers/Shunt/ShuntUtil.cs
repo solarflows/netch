@@ -69,6 +69,42 @@ public sealed class ShuntUtil : ServerUtilBase, IServerUtil
         string.Equals(key?.Trim(), ShuntServer.DirectOutbound, StringComparison.OrdinalIgnoreCase) ||
         string.Equals(key?.Trim(), ShuntServer.RejectOutbound, StringComparison.OrdinalIgnoreCase);
 
+    internal static IReadOnlyList<Server> CollectReferencedServers(ShuntServer shunt, IReadOnlyList<Server> allServers)
+    {
+        ArgumentNullException.ThrowIfNull(shunt);
+        ArgumentNullException.ThrowIfNull(allServers);
+
+        var eligibleTargets = GetEligibleTargets(allServers);
+        var referenced = new List<Server>();
+        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void CollectTarget(string? key)
+        {
+            var target = ResolveTarget(key, eligibleTargets);
+            if (target == null)
+                return;
+
+            if (target is UrlTestServer nestedUt)
+            {
+                foreach (var candidate in UrlTestUtil.ResolveCandidates(nestedUt, allServers))
+                {
+                    if (seenIds.Add(candidate.Id))
+                        referenced.Add(candidate);
+                }
+                return;
+            }
+
+            if (seenIds.Add(target.Id))
+                referenced.Add(target);
+        }
+
+        CollectTarget(shunt.DefaultOutbound);
+        foreach (var rule in shunt.Rules.Where(r => r != null && r.Enabled))
+            CollectTarget(rule.Outbound);
+
+        return referenced;
+    }
+
     public static bool TryParseDomainLine(string? raw, out ShuntRuleEntry entry, out string? error)
     {
         entry = default;

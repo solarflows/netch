@@ -340,13 +340,32 @@ public static class CoreDelayTester
         bool CoreFailed = false);
 
     /// <summary>Only the full route can yield success. A front-only check diagnoses failed chains.</summary>
-    public static async Task<RouteProbeResult> TestRouteAsync(SceneOutbound route, string? corePath, bool udp, CancellationToken ct)
+    public static async Task<RouteProbeResult> TestRouteAsync(SceneOutbound route, string? corePath, bool udp,
+        CancellationToken ct, IReadOnlyList<Server>? allServers = null)
     {
         var custom = !string.IsNullOrWhiteSpace(corePath);
         var executable = custom ? CustomCoreHelper.ResolveExecutablePath(corePath) :
             GetCoreExecutablePath(CoreSelector.CoreKind.Mihomo);
         var first = route.Front ?? route.Server;
-        var address = await first.AutoResolveHostnameAsync().WaitAsync(ct);
+        var servers = allServers ?? Global.Settings.Server;
+        string? directAddress = null;
+        Dictionary<Server, string>? compositeAddresses = null;
+        if (route.Server is UrlTestServer or ShuntServer)
+        {
+            var resolvePlan = new SceneRoutePlan([route with { Id = 1, RequiresUdp = udp }], 1, udp ? 1 : 0, 0, Array.Empty<ProcessRoute>())
+            {
+                CorePath = corePath,
+                AllServers = servers
+            };
+            compositeAddresses = await MihomoController.ResolveRouteFirstHopsAsync(resolvePlan).WaitAsync(ct);
+            if (route.Front != null && compositeAddresses.TryGetValue(route.Front, out var frontAddr))
+                directAddress = frontAddr;
+        }
+        else
+        {
+            directAddress = await first.AutoResolveHostnameAsync().WaitAsync(ct);
+        }
+
         var sessionFailed = false;
         string? natResult = null;
 
@@ -360,7 +379,25 @@ public static class CoreDelayTester
         {
             ct.ThrowIfCancellationRequested();
             var port = AllocateLoopbackPort();
-            var config = BuildRouteProbe(path, address, port, testUdp);
+            object config;
+            if (path.Server is UrlTestServer or ShuntServer)
+            {
+                var probePlan = new SceneRoutePlan([path with { Id = 1, RequiresUdp = testUdp }], 1, testUdp ? 1 : 0, 0, Array.Empty<ProcessRoute>())
+                {
+                    CorePath = corePath,
+                    AllServers = servers
+                };
+                config = BuildCompositeRouteProbe(
+                    probePlan,
+                    compositeAddresses ?? new Dictionary<Server, string>(),
+                    directAddress,
+                    port);
+            }
+            else
+            {
+                config = BuildRouteProbe(path, directAddress ?? string.Empty, port, testUdp);
+            }
+
             var measured = DelayStatus.Untested;
             await RunProbeProcessAsync(CoreSelector.CoreKind.Mihomo, executable, custom, config, async status =>
             {
@@ -396,6 +433,42 @@ public static class CoreDelayTester
         // Never contact the exit directly: it may be reachable only through the front.
         var frontDelay = await ProbeAsync(new(1, first, null, false), false);
         return new(summary, frontDelay, failedSession);
+    }
+
+    internal static Dictionary<string, object?> BuildCompositeRouteProbe(
+        SceneRoutePlan singleRoutePlan,
+        IReadOnlyDictionary<Server, string> nodeAddresses,
+        string? frontAddress,
+        ushort port)
+    {
+        var firstHops = new Dictionary<int, string>();
+        if (!string.IsNullOrWhiteSpace(frontAddress))
+            firstHops[1] = frontAddress;
+
+        var config = MihomoConfig.BuildRoutes(
+            singleRoutePlan,
+            firstHops,
+            nodeAddresses,
+            "127.0.0.1",
+            0,
+            new Dictionary<int, ushort> { [1] = port });
+
+        if (config.TryGetValue("listeners", out var rawListeners) &&
+            rawListeners is Dictionary<string, object?>[] listeners)
+        {
+            config["listeners"] = listeners
+                .Where(l => !string.Equals(l.GetValueOrDefault("name") as string, MihomoConfig.MainListenerName, StringComparison.Ordinal))
+                .ToArray();
+        }
+
+        if (config.TryGetValue("rules", out var rawRules) && rawRules is string[] rules)
+        {
+            config["rules"] = rules
+                .Where(r => !r.Contains($"IN-NAME,{MihomoConfig.MainListenerName}", StringComparison.Ordinal))
+                .ToArray();
+        }
+
+        return config;
     }
 
     internal static Dictionary<string, object?> BuildRouteProbe(SceneOutbound route, string firstAddress,

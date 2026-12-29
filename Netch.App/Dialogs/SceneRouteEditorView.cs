@@ -308,13 +308,14 @@ internal sealed class SceneRouteEditorView(SceneEditorViewModel viewModel, Scene
         if (inherit) choices.Add(new(T("Follow default", "跟随默认"), value == null, () => update(null)));
         if (allowDirect) choices.Add(new(i18N.Translate("Direct"), value?.IsDirect == true, () => update(RouteTarget.Direct)));
 
-        StackPanel Field(string title, string text, IReadOnlyList<NodePickerChoice> options, string? current, Action<NodeOption> pick)
+        StackPanel Field(string title, string text, IReadOnlyList<NodePickerChoice> options, string? current,
+            Action<NodeOption> pick, Func<NodeOption, bool>? nodeFilter = null)
         {
             var button = new Button
             {
                 Content = Split(Text(text, 13), GlyphIcon("\uE70D", 10)), Height = 35,
                 HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Padding = new Thickness(9, 0, 9, 0), Flyout = BuildNodeFlyout(title, options, current, pick)
+                Padding = new Thickness(9, 0, 9, 0), Flyout = BuildNodeFlyout(title, options, current, pick, nodeFilter)
             };
             AutomationProperties.SetName(button, $"{protocol} {title} · {text}");
             ToolTipService.SetToolTip(button, _viewModel.FindNode(current)?.Label ?? text);
@@ -323,19 +324,23 @@ internal sealed class SceneRouteEditorView(SceneEditorViewModel viewModel, Scene
             return result;
         }
 
+        var isShuntExit = value is { IsDirect: false } &&
+            _viewModel.FindNode(value.ServerId)?.Server.ConfigType == Netch.Enums.EConfigType.Shunt;
         var first = Field(preLabel, string.IsNullOrEmpty(front) ? T("None", "无") : Node(front), pre, front,
-            n => { if (value != null) update(value with { PreProxyServerId = n.Server.Id }); });
-        first.IsHitTestVisible = value is { IsDirect: false };
+            n => { if (value != null) update(value with { PreProxyServerId = n.Server.Id }); },
+            n => n.Server.ConfigType is not (Netch.Enums.EConfigType.UrlTest or Netch.Enums.EConfigType.Shunt));
+        first.IsHitTestVisible = value is { IsDirect: false } && !isShuntExit;
         ((Button)first.Children[1]).IsEnabled = first.IsHitTestVisible;
         var last = Field(exitLabel, exit, choices, value?.ServerId, n =>
-            update(new RouteTarget(n.Server.Id, front)));
+            update(new RouteTarget(n.Server.Id,
+                n.Server.ConfigType == Netch.Enums.EConfigType.Shunt ? null : front)));
         var grid = TwoColumns(first, last, new GridLength(1, GridUnitType.Star), 8);
         if (protocol.Length == 0) return grid;
         return TwoColumns(Caption(protocol), grid, new GridLength(45), 4);
     }
 
     private Flyout BuildNodeFlyout(string title, IReadOnlyList<NodePickerChoice> choices, string? currentNodeId,
-        Action<NodeOption> onPick)
+        Action<NodeOption> onPick, Func<NodeOption, bool>? nodeFilter = null)
     {
         var flyout = new Flyout
         {
@@ -446,7 +451,7 @@ internal sealed class SceneRouteEditorView(SceneEditorViewModel viewModel, Scene
 
         void Refresh()
         {
-            var source = _viewModel.GetGroupedNodes(search.Text);
+            var source = _viewModel.GetGroupedNodes(search.Text, nodeFilter);
             groups.Source = source;
             groups.View.MoveCurrentToPosition(-1);
             list.ItemsSource = groups.View;
@@ -465,7 +470,7 @@ internal sealed class SceneRouteEditorView(SceneEditorViewModel viewModel, Scene
             }
             else if (e.Key == VirtualKey.Enter)
             {
-                var first = _viewModel.GetGroupedNodes(search.Text).SelectMany(group => group).FirstOrDefault();
+                var first = _viewModel.GetGroupedNodes(search.Text, nodeFilter).SelectMany(group => group).FirstOrDefault();
                 if (first != null)
                 {
                     flyout.Hide();

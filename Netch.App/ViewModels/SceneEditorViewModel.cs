@@ -133,10 +133,10 @@ public sealed partial class SceneEditorViewModel : ObservableObject
         return scene => scene.ApplyEdits(snapshot);
     }
 
-    public IReadOnlyList<NodeOptionGroup> GetGroupedNodes(string? query = null)
+    public IReadOnlyList<NodeOptionGroup> GetGroupedNodes(string? query = null, Func<NodeOption, bool>? filter = null)
     {
-        var filter = query?.Trim() ?? string.Empty;
-        var filtered = Nodes.Where(n => n.Matches(filter)).ToArray();
+        var textFilter = query?.Trim() ?? string.Empty;
+        var filtered = Nodes.Where(n => (filter == null || filter(n)) && n.Matches(textFilter)).ToArray();
         if (filtered.Length == 0)
             return [];
 

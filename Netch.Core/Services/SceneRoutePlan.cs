@@ -16,6 +16,7 @@ public sealed record SceneRoutePlan(IReadOnlyList<SceneOutbound> Outbounds, int 
     int DnsRoute, IReadOnlyList<ProcessRoute> Processes)
 {
     public string? CorePath { get; init; }
+    public IReadOnlyList<Server> AllServers { get; init; } = Array.Empty<Server>();
 
     internal bool CanHandleNewProcess(string pattern) =>
         Processes.Count <= 1 || UdpRoute == 0 || Outbounds[UdpRoute - 1].RequiresUdp ||
@@ -29,8 +30,9 @@ public sealed record SceneRoutePlan(IReadOnlyList<SceneOutbound> Outbounds, int 
         if (ids.Count != modes.Count || composition.SourceModes.Count != modes.Count)
             throw new MessageException(i18N.Translate("One or more modes in this scene no longer exist. Edit the scene to update its modes."));
 
+        var serverSnapshot = servers.ToArray();
         var nodes = new Dictionary<string, Server>(StringComparer.Ordinal);
-        foreach (var node in servers)
+        foreach (var node in serverSnapshot)
             nodes.TryAdd(node.Id, node);
 
         var paths = new List<SceneOutbound>();
@@ -46,7 +48,7 @@ public sealed record SceneRoutePlan(IReadOnlyList<SceneOutbound> Outbounds, int 
             return node;
         }
 
-        void CheckCore(Server node, string label)
+        void CheckSingleCore(Server node, string label)
         {
             var core = CoreSelector.ResolveProbeCore(node);
             if (core.Kind != CoreSelector.CoreKind.Mihomo ||
@@ -57,6 +59,64 @@ public sealed record SceneRoutePlan(IReadOnlyList<SceneOutbound> Outbounds, int 
                 throw new MessageException($"{label} · {node.Remarks}: {i18N.Translate(muxError)}");
             corePath = core.CustomExecutablePath;
             coreChosen = true;
+        }
+
+        void CheckNodeCore(Server node, string label)
+        {
+            if (node is UrlTestServer ut)
+            {
+                var candidates = UrlTestUtil.ResolveCandidates(ut, serverSnapshot);
+                if (candidates.Count == 0)
+                    throw new MessageException(i18N.Translate("URLTest has no eligible candidate nodes selected."));
+                foreach (var candidate in candidates)
+                    CheckSingleCore(candidate, label);
+                return;
+            }
+
+            if (node is ShuntServer shunt)
+            {
+                var eligibleTargets = ShuntUtil.GetEligibleTargets(serverSnapshot);
+                if (!ShuntUtil.IsBuiltInAction(shunt.DefaultOutbound) &&
+                    ShuntUtil.ResolveTarget(shunt.DefaultOutbound, eligibleTargets) == null)
+                    throw new MessageException(i18N.Translate("Shunt node default outbound is missing or unavailable."));
+
+                foreach (var referenced in ShuntUtil.CollectReferencedServers(shunt, serverSnapshot))
+                    CheckSingleCore(referenced, label);
+                return;
+            }
+
+            CheckSingleCore(node, label);
+        }
+
+        void CheckUdpSupport(Server server, Server? front, string label, bool udp)
+        {
+            if (server is UrlTestServer ut)
+            {
+                var candidates = UrlTestUtil.ResolveCandidates(ut, serverSnapshot);
+                if (udp && !candidates.Any(MainController.ServerSupportsUdp))
+                    throw new MessageException(i18N.TranslateFormat("{0}: {1} cannot relay UDP.", label, server.Remarks));
+                if (front != null && candidates.Any(c => NeedsDatagramTransport(c, udp)) && !MainController.ServerSupportsUdp(front))
+                    throw new MessageException(i18N.TranslateFormat("{0}: {1} cannot relay UDP.", label, front.Remarks));
+                return;
+            }
+
+            if (server is ShuntServer shunt)
+            {
+                if (!udp)
+                    return;
+
+                var referenced = ShuntUtil.CollectReferencedServers(shunt, serverSnapshot);
+                var hasDirect = string.Equals(shunt.DefaultOutbound?.Trim(), ShuntServer.DirectOutbound, StringComparison.OrdinalIgnoreCase)
+                    || shunt.Rules.Any(r => r != null && r.Enabled && string.Equals(r.Outbound?.Trim(), ShuntServer.DirectOutbound, StringComparison.OrdinalIgnoreCase));
+                if (!hasDirect && !referenced.Any(MainController.ServerSupportsUdp))
+                    throw new MessageException(i18N.TranslateFormat("{0}: {1} cannot relay UDP.", label, server.Remarks));
+                return;
+            }
+
+            if (udp && !MainController.ServerSupportsUdp(server))
+                throw new MessageException(i18N.TranslateFormat("{0}: {1} cannot relay UDP.", label, server.Remarks));
+            if (front != null && NeedsDatagramTransport(server, udp) && !MainController.ServerSupportsUdp(front))
+                throw new MessageException(i18N.TranslateFormat("{0}: {1} cannot relay UDP.", label, front.Remarks));
         }
 
         int Add(RouteTarget target, string label, bool udp)
@@ -71,12 +131,16 @@ public sealed record SceneRoutePlan(IReadOnlyList<SceneOutbound> Outbounds, int 
             var server = Find(target.ServerId, label);
             var front = string.IsNullOrEmpty(target.PreProxyServerId) ? null :
                 Find(target.PreProxyServerId, label + " · " + i18N.Translate("Front proxy"));
+            if (front != null)
+            {
+                if (front.ConfigType is EConfigType.UrlTest or EConfigType.Shunt)
+                    throw new MessageException(i18N.TranslateFormat("{0}: {1} cannot be used as a front proxy.", label, front.Remarks));
+                if (server.ConfigType == EConfigType.Shunt)
+                    throw new MessageException(i18N.TranslateFormat("{0}: {1} cannot use a front proxy.", label, server.Remarks));
+            }
             if (front == server)
                 throw new MessageException(i18N.TranslateFormat("{0}: choose different front and exit nodes.", label));
-            if (udp && !MainController.ServerSupportsUdp(server))
-                throw new MessageException(i18N.TranslateFormat("{0}: {1} cannot relay UDP.", label, server.Remarks));
-            if (front != null && NeedsDatagramTransport(server, udp) && !MainController.ServerSupportsUdp(front))
-                throw new MessageException(i18N.TranslateFormat("{0}: {1} cannot relay UDP.", label, front.Remarks));
+            CheckUdpSupport(server, front, label, udp);
 
             if (assigned.TryGetValue(target, out var found))
             {
@@ -85,9 +149,9 @@ public sealed record SceneRoutePlan(IReadOnlyList<SceneOutbound> Outbounds, int 
                 return found;
             }
 
-            CheckCore(server, label);
+            CheckNodeCore(server, label);
             if (front != null)
-                CheckCore(front, label);
+                CheckSingleCore(front, label);
             var id = paths.Count + 1;
             paths.Add(new(id, server, front, udp));
             assigned.Add(target, id);
@@ -132,12 +196,31 @@ public sealed record SceneRoutePlan(IReadOnlyList<SceneOutbound> Outbounds, int 
         if (udp > 0 && processes.Count > 1 && processes.Any(p => p.Mode.FilterUDP ?? defaults.FilterUDP))
         {
             var path = paths[udp - 1];
-            if (!path.RequiresUdp && MainController.ServerSupportsUdp(path.Server) &&
-                (path.Front == null || !NeedsDatagramTransport(path.Server, true) || MainController.ServerSupportsUdp(path.Front)))
+            if (!path.RequiresUdp && CanRelayUdp(path.Server, path.Front))
                 paths[udp - 1] = path with { RequiresUdp = true };
         }
 
-        return new(paths, tcp, udp, dns, processes) { CorePath = corePath };
+        return new(paths, tcp, udp, dns, processes) { CorePath = corePath, AllServers = serverSnapshot };
+
+        bool CanRelayUdp(Server server, Server? front)
+        {
+            if (server is UrlTestServer ut)
+            {
+                var candidates = UrlTestUtil.ResolveCandidates(ut, serverSnapshot);
+                return candidates.Any(MainController.ServerSupportsUdp) &&
+                    (front == null || !candidates.Any(c => NeedsDatagramTransport(c, true)) || MainController.ServerSupportsUdp(front));
+            }
+
+            if (server is ShuntServer shunt)
+            {
+                var hasDirect = string.Equals(shunt.DefaultOutbound?.Trim(), ShuntServer.DirectOutbound, StringComparison.OrdinalIgnoreCase)
+                    || shunt.Rules.Any(r => r != null && r.Enabled && string.Equals(r.Outbound?.Trim(), ShuntServer.DirectOutbound, StringComparison.OrdinalIgnoreCase));
+                return hasDirect || ShuntUtil.CollectReferencedServers(shunt, serverSnapshot).Any(MainController.ServerSupportsUdp);
+            }
+
+            return MainController.ServerSupportsUdp(server) &&
+                (front == null || !NeedsDatagramTransport(server, true) || MainController.ServerSupportsUdp(front));
+        }
     }
 
     private static bool NeedsDatagramTransport(Server server, bool udp) =>

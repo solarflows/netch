@@ -118,7 +118,7 @@ public sealed partial class SceneEditorDialog
             try
             {
                 var route = plan.Outbounds[key.Route - 1];
-                var result = await CoreDelayTester.TestRouteAsync(route, plan.CorePath, key.Udp, token);
+                var result = await CoreDelayTester.TestRouteAsync(route, plan.CorePath, key.Udp, token, plan.AllServers);
                 if (token.IsCancellationRequested) return;
                 foreach (var update in rows) update(result.Summary, DescribeProbe(result));
             }
