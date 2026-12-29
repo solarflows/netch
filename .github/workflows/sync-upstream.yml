@@ -190,7 +190,8 @@ jobs:
             @{ Path = 'Netch.Core/Models/Settings/Setting.cs'; Patterns = @('RunAtStartupMinimized') },
             @{ Path = 'Storage/mode-v2/Antigravity.json'; Patterns = @() },
             @{ Path = 'Netch.Core/Servers/UrlTest/UrlTestServer.cs'; Patterns = @() },
-            @{ Path = 'Netch.App/Services/TrayIcon.cs'; Patterns = @('NIN_SELECT') },
+            @{ Path = 'Netch.Core/Servers/Shunt/ShuntServer.cs'; Patterns = @() },
+            @{ Path = 'Netch.App/Services/TrayIcon.cs'; Patterns = @('NinSelect') },
             @{ Path = 'Netch.Core/Utils/DelayTestHelper.cs'; Patterns = @('BulkCooldown') }
           )
 
@@ -267,7 +268,7 @@ jobs:
             if ($line -match 'refs/tags/([^\^]+)$') {
               $t = $Matches[1]
               [void]$existingTags.Add($t)
-              if ($t -match '^2\.\d+\.\d+\.(\d+)(?:-|$)' -and [int]$Matches[1] -gt $maxRev) {
+              if ($t -match '^\d+\.\d+\.\d+\.(\d+)(?:-|$)' -and [int]$Matches[1] -gt $maxRev) {
                 $maxRev = [int]$Matches[1]
               }
             }
@@ -278,7 +279,7 @@ jobs:
             if (-not [string]::IsNullOrWhiteSpace($tag)) {
               $t = $tag.Trim()
               [void]$existingTags.Add($t)
-              if ($t -match '^2\.\d+\.\d+\.(\d+)(?:-|$)' -and [int]$Matches[1] -gt $maxRev) {
+              if ($t -match '^\d+\.\d+\.\d+\.(\d+)(?:-|$)' -and [int]$Matches[1] -gt $maxRev) {
                 $maxRev = [int]$Matches[1]
               }
             }
