@@ -30,7 +30,7 @@ public static class CustomCoreHelper
 
     public static bool SupportsMode(EConfigType protocol, CustomCoreMode mode)
     {
-        if (protocol is EConfigType.ExternalCli or EConfigType.UrlTest || !Enum.IsDefined(protocol))
+        if (protocol is EConfigType.ExternalCli or EConfigType.UrlTest or EConfigType.Shunt || !Enum.IsDefined(protocol))
             return false;
 
         return mode switch

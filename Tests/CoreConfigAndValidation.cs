@@ -13,6 +13,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Netch.Enums;
 using Netch.Models;
 using Netch.Servers;
+using Netch.Services;
 using Netch.Utils;
 using CoreKind = Netch.Servers.CoreSelector.CoreKind;
 
@@ -718,6 +719,17 @@ public class CoreConfigAndValidation
     }
 
     [TestMethod]
+    public async Task SingboxTestBinaryMatchesFirstInstallVersionAndHasNaiveRuntime()
+    {
+        var repoRoot = FindRepoRoot();
+        Assert.IsNotNull(repoRoot);
+        var directory = Path.Combine(repoRoot, "Storage", "sing_box");
+        var version = await CoreVersion.ReadAsync(Path.Combine(directory, "sing-box.exe"));
+        Assert.AreEqual(OptionalCore.Singbox.Version, version);
+        Assert.IsTrue(EnvironmentChecker.HasLibcronet(Path.Combine(directory, "libcronet.dll")));
+    }
+
+    [TestMethod]
     public async Task GeneratedConfigsPassCoreSchemaChecksWhenBinariesExist()
     {
         var repoRoot = FindRepoRoot();
@@ -939,6 +951,34 @@ public class CoreConfigAndValidation
         Assert.AreEqual("aggressive", proxy.GetProperty("bbr-profile").GetString());
         Assert.IsFalse(proxy.TryGetProperty("up", out _));
         Assert.IsFalse(proxy.TryGetProperty("down", out _));
+    }
+
+    [TestMethod]
+    public void NaiveRejectsMixedOrPartialPemBeforeSavingImportingOrSharing()
+    {
+        var pem = SelfSignedPem.Value;
+        var node = new NaiveServer { Address = "node.example", Port = 443, Password = "pw", StreamSecurity = "tls" };
+        const string key = "-----BEGIN PRIVATE KEY-----\nDUMMY\n-----END PRIVATE KEY-----";
+        foreach (var invalid in new[]
+        {
+            $"{key}\n{pem}", $"{pem}\n{key}", $"{pem}\nextra\n{pem}", $"{pem}\n-----BEGIN CERTIFICATE-----",
+            $"{pem}\n-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----",
+            "-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----"
+        })
+        {
+            node.Cert = invalid;
+            Assert.AreEqual("Invalid PEM certificate.", ServerEditorHelper.ValidateForSave(node, new NaiveUtil()));
+            Assert.Throws<NotSupportedException>(() => ShareLink.GetShareLink(node));
+            Assert.Throws<NotSupportedException>(() => ShareLink.GetNetchLink(node));
+            Assert.Throws<MessageException>(() => SingboxController.BuildProxy(node));
+            var json = JsonSerializer.Serialize(new
+            {
+                outbounds = new[] { new { type = "naive", server = node.Address, server_port = 443, password = "pw",
+                    tls = new { enabled = true, certificate = invalid } } }
+            });
+            Assert.IsEmpty(ShareLink.ParseText(json, out var skipped));
+            Assert.AreEqual(1, skipped);
+        }
     }
 
     [TestMethod]

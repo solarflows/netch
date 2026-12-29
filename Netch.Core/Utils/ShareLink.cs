@@ -179,8 +179,12 @@ public static class ShareLink
             throw new NotSupportedException(i18N.Translate("URLTest nodes cannot be shared as links."));
         if (s.ConfigType == EConfigType.Shunt)
             throw new NotSupportedException(i18N.Translate("Shunt nodes cannot be shared as links."));
+        if (!ServerValidator.IsValidPemChain(s.Cert))
+            throw new NotSupportedException(i18N.Translate("Invalid PEM certificate."));
 
         var clone = (Server)s.Clone();
+        if (clone is NaiveServer)
+            NaiveUtil.ClearLegacyTlsOverrides(clone);
         clone.Id = null;
         clone.ProtoExtra = clone.ProtoExtra with { CustomCoreId = null };
         var jsonSerializerOptions = Global.NewCustomJsonSerializerOptions();
